@@ -116,6 +116,12 @@ class QClass:
         if full_par_path in self.evaluatorsByPath.keys():
             self.evaluatorsByPath[full_par_path].isComplete=True
         pass
+
+    # called from manual preset release: drop only the evaluators
+    # targeting one parameter path, keep the rest of the fade queue
+    def CancelByPath(self, full_par_path):
+        self.evaluators = [x for x in self.evaluators if x.task.full_par_path != full_par_path]
+        self._indexEvaluatorsListToDict()
     
     def _indexEvaluatorsListToDict(self):
         paths=[]

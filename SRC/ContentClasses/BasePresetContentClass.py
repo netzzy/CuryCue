@@ -10,6 +10,7 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 		
 		SceneObjectControlBase.__init__(self, type(self).__name__)
 		
+		self._contentCompCache=None
 		self.Init_on_start_or_clone()
 		self.LastArmed=None
 		#run('op("{}").Init_on_start_or_clone()'.format(self.ownerComp.path), delayFrames=10)
@@ -35,10 +36,8 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 		
 	def Update(self):
 		# !!!
-		myContentComp=self.CheckContentComp()
+		myContentComp=self.ResolveContentComp()
 
-	
-	
 		if myContentComp is not None:
 			if self.Armingtype=="byfade":
 				if self.Activefade==0:
@@ -48,30 +47,43 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 
 			if self.Armed ==0 and myContentComp.allowCooking:
 				myContentComp.allowCooking=False
-				
-				# if self.ownerComp.op("LASER_MASER_OUT") is not None and len(self.ownerComp.op("LASER_MASER_OUT").inputs): 
+
+				# if self.ownerComp.op("LASER_MASER_OUT") is not None and len(self.ownerComp.op("LASER_MASER_OUT").inputs):
 				# 	self.ownerComp.color=(0,1,.5)
 				# else:
 				self.ownerComp.color=(0,1,0)
-				 
+
 				if hasattr(myContentComp.ext, "LocalPresetClass"):
 					myClass=getattr(myContentComp.ext, "LocalPresetClass")
 					if hasattr(myClass, "__del__"):
 						getattr(myClass, "__del__")()
-				
+
 
 			if myContentComp.allowCooking==False and self.Armed ==1:
-				# if self.ownerComp.op("LASER_MASER_OUT") is not None and len(self.ownerComp.op("LASER_MASER_OUT").inputs): 
+				# if self.ownerComp.op("LASER_MASER_OUT") is not None and len(self.ownerComp.op("LASER_MASER_OUT").inputs):
 				# 	self.ownerComp.color=(0.7,0,1)
 				# else:
 				self.ownerComp.color=(1,0.3,0.3)
 
-				
+
 				myContentComp.allowCooking=True
-				
+
 			self.LastArmed=self.Armed
 
-		return 
+		return
+	def ResolveContentComp(self):
+		# Cheap per-frame resolve of the inner content COMP: return the cached
+		# reference while it stays valid. The full CheckContentComp() pass
+		# (search + possible rename) runs only on a cache miss
+		# (init/clone/recreate/rename).
+		cached=self._contentCompCache
+		if (cached is not None and cached.valid
+				and cached.parent() is self.ownerComp
+				and cached.name==self.ownerComp.name):
+			return cached
+		contentComp=self.CheckContentComp()
+		self._contentCompCache=contentComp
+		return contentComp
 	def CheckContentComp(self):
 		contentComp=None
 		contentCompSearch=[]

@@ -1,5 +1,31 @@
 # Changelog
 
+## [2026-06-10] ContentSystemBarV2, manual preset release, content-loop optimizations
+
+- Added `ContentSystemBarV2`, the fixed-pool show-mode content side bar
+  (ADR 0021): 24 prebuilt pooled rows bound to active presets via
+  `ContentUIModel`; activating content never creates or destroys UI operators
+  on a cue frame (metrics DAT reports zero churn). Selected by the new
+  `Contentbarmode` parameter (`v2` default / `off`) on `ServerShowModeSideUI`;
+  the legacy replicator `ContentSystemBar` stays as cook-gated reference.
+- Added engine-owned manual preset release: right-click a V2 row (or call
+  `CuryCueClass.ReleaseContentPreset(path)`) to fade the preset's registered
+  `Active` field to zero via `QClass.CancelByPath()` and a dedicated
+  completion callback — without changing the current cue or triggering
+  linked-cue behavior.
+- Content-loop optimizations: `GetActivePresetOutputs()` writes compositor
+  routing parameters only on real change; `BasePresetContentClass` caches the
+  inner content COMP (`ResolveContentComp()`), running the full search only on
+  cache miss; the dead per-frame `Autoopencontentcomp()` branch (hard-coded
+  `/project1/VideoProjectorContent`, per-frame `ui.panes` access) is disabled.
+- Affected files: `SRC/CuryCue/ContentSystemBarV2.py` (new),
+  `SRC/CuryCue/QClass.py`, `SRC/CuryCue/CuryCueClass.py`,
+  `SRC/ContentClasses/BaseContentMasterClass.py`,
+  `SRC/ContentClasses/BasePresetContentClass.py`, `CuryCue201_32820.toe`
+  (V2 container imported via .tox, `Contentbarmode` par), `README.md`,
+  `ADR/0021-content-system-bar-performance-boundary.md`, `docs/changelog.md`.
+- Migrations: none (no schema change).
+
 ## [2026-06-10] Versioned DB migrations and cue row colors
 
 - Added a versioned schema-migration rail in `MysqlBase`: the database stamps

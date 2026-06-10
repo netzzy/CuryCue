@@ -118,6 +118,59 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
             runParsByPath[cuePar.full_par_path] = cuePar
         return runParsByPath
 
+    def _ReleaseFadeForField(self, field):
+        for value in [field.fade_in, getattr(field.fixture_par_ref, 'fade_default', None), 1.0]:
+            try:
+                if value is None or value == '':
+                    continue
+                return max(0, float(value))
+            except:
+                pass
+        return 1.0
+
+    def ReleaseContentPreset(self, contentModulePath):
+        modulePath = str(contentModulePath).strip() if contentModulePath is not None else ''
+        moduleOp = op(modulePath) if modulePath else None
+        if moduleOp is None:
+            ui.status = "Release skipped: content preset not found ({})".format(modulePath)
+            return False
+
+        fieldPath = "{}:Active".format(moduleOp.path)
+        if fieldPath not in self.ActiveFieldsByPath:
+            ui.status = "Release skipped: Active is not registered ({})".format(moduleOp.path)
+            return False
+
+        field = self.ActiveFieldsByPath[fieldPath]
+        try:
+            currentValue = float(field.par_value)
+        except:
+            try:
+                currentValue = float(moduleOp.par.Active.eval()) if hasattr(moduleOp.par, 'Active') else 0
+            except:
+                currentValue = 0
+
+        self.q.CancelByPath(fieldPath)
+        if currentValue <= 0:
+            field.par_value = 0
+            field.par_text_value = ''
+            field.is_fading = 0
+            ui.status = "Preset already released: {}".format(moduleOp.name)
+            return False
+
+        releaseFade = self._ReleaseFadeForField(field)
+        if self.FadesMode == "off":
+            releaseFade = 0
+
+        task = self.q.Qtask(name='ManualReleaseActive', value_start=currentValue, value_target=0,
+                            value_text='', fade=releaseFade, delay=0,
+                            full_par_path=fieldPath, callback=self.CallbackFromFader,
+                            callback_complete=self.CallbackFromManualReleaseComplete)
+        self.q.CreateEvaluator(task)
+        field.is_fading = 1
+        field.is_fadingDelay = 0
+        ui.status = "Releasing preset: {} ({:g}s)".format(moduleOp.name, releaseFade)
+        return True
+
     def RunCue(self, cue, momentary=False):
 
         ui.status=("Running CUE: {}, name: {}".format(cue.id, cue.name))
@@ -185,6 +238,18 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
                 self.Gonextcue()
 
             #self.Gonextcue()
+        pass
+
+    def CallbackFromManualReleaseComplete(self, task):
+        # completion path for manual preset release: must NOT trigger
+        # linked-cue behavior, unlike CallbackFromFaderComplete
+        myField = self.ActiveFieldsByPath[task.full_par_path]
+        myField.par_value = task.value_target
+        myField.par_text_value = task.value_text
+        myField.is_fading = 0
+        task.running = 0
+        if len(self.q.evaluators) == 0:
+            ui.status = "Manual release done"
         pass
 
 

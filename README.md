@@ -208,6 +208,10 @@ component.
         2. Middle mouse button: **scrub** to a specific point in time.
         3. Left + middle mouse buttons: **toggle** between play and stop.
 
+The side panel uses a fixed-pool implementation (`ContentSystemBarV2`): rows are prebuilt and bound to active presets, so activating content never creates or destroys UI operators on a cue frame. The `Contentbarmode` parameter on the side UI selects `v2` or `off`.
+
+**Right-click** on an active preset's row to release that preset: its `Active` field fades to zero through the cue engine without changing the current cue or triggering linked cues.
+
 
 [Evgeniy Afonin](https://afonin.media) 
 [Curiosity Media Lab](https://visualartists.ru)
