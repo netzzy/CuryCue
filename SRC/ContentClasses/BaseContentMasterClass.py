@@ -128,15 +128,21 @@ class ContentMasterBase (SceneToggleObject, IOP):
 			pass
 		if appliedMode == mode:
 			return
-		self.ApplyContentBarMode(sideUI, mode)
-		try:
-			sideUI.store('ContentBarAppliedMode', mode)
-		except Exception:
-			pass
+		# store the applied mode only when the bar really accepted it, so
+		# this per-frame guard keeps retrying until the bar extension is up
+		# (e.g. during patch startup ordering)
+		if self.ApplyContentBarMode(sideUI, mode):
+			try:
+				sideUI.store('ContentBarAppliedMode', mode)
+			except Exception:
+				pass
 
 	def ApplyContentBarMode(self, sideUI, mode=None):
+		# Returns True when the mode was fully applied. Row show/hide/cleanup
+		# knowledge lives in the bar itself (ContentSystemBarV2.SetMode); the
+		# master only decides which mode is active and gates the legacy bar.
 		if sideUI is None:
-			return
+			return False
 		mode=self.ResolveContentBarMode(sideUI, mode)
 		if mode=='v2' and hasattr(sideUI.par, 'Contentbarmode'):
 			try:
@@ -144,58 +150,21 @@ class ContentMasterBase (SceneToggleObject, IOP):
 					sideUI.par.Contentbarmode='v2'
 			except Exception:
 				pass
+		# the legacy replicator bar is reference-only and always cook-gated
 		legacyBar=sideUI.op('ContentSystemBar')
+		if legacyBar is not None:
+			legacyBar.allowCooking=False
 		v2Bar=sideUI.op('ContentSystemBarV2')
-		for bar, shouldCook in ((legacyBar, False), (v2Bar, mode=='v2')):
-			if bar is None:
-				continue
-			bar.allowCooking=shouldCook
-			for child in bar.children:
-				if child.name.startswith('ContentModuleStatusbar') or child.name.startswith('ContentModuleStatusbarPool'):
-					if not shouldCook:
-						# rows that are still visible must cook one last time
-						# after being hidden, otherwise their stale panel
-						# render leaks into the parent UI
-						needsHiddenCook=False
-						try:
-							needsHiddenCook=needsHiddenCook or bool(child.par.display.eval())
-						except Exception:
-							pass
-						try:
-							needsHiddenCook=needsHiddenCook or int(child.par.h.eval()) > 0
-						except Exception:
-							pass
-						try:
-							needsHiddenCook=needsHiddenCook or (child.par.bottomborder.eval() != 'off' and float(child.par.borderaalpha.eval()) > 0)
-						except Exception:
-							pass
-						if needsHiddenCook:
-							child.allowCooking=True
-						if hasattr(child.par, 'display'):
-							child.par.display=False
-						if hasattr(child.par, 'enable'):
-							child.par.enable=False
-						if child.name.startswith('ContentModuleStatusbarPool') and hasattr(child.par, 'h'):
-							child.par.h=0
-						if child.name.startswith('ContentModuleStatusbarPool') and hasattr(child.par, 'alignallow'):
-							child.par.alignallow='ignore'
-						if hasattr(child.par, 'bottomborder'):
-							child.par.bottomborder='off'
-						if hasattr(child.par, 'borderaalpha'):
-							child.par.borderaalpha=0
-						if needsHiddenCook:
-							try:
-								child.cook(force=True, recurse=True)
-							except Exception:
-								pass
-						child.allowCooking=False
-					else:
-						if child.name.startswith('ContentModuleStatusbar') and not child.name.startswith('ContentModuleStatusbarPool'):
-							if hasattr(child.par, 'display'):
-								child.par.display=True
-							if hasattr(child.par, 'enable'):
-								child.par.enable=True
-						child.allowCooking=bool(child.par.display.eval())
+		if v2Bar is None:
+			return True
+		if hasattr(v2Bar, 'SetMode'):
+			v2Bar.SetMode(mode)
+			return True
+		# defensive fallback: the bar extension is not initialized yet
+		# (startup ordering); gate at COMP level and report not-applied so
+		# the per-frame guard retries
+		v2Bar.allowCooking=(mode=='v2')
+		return False
 
 	def GetContentSystemBarWidth(self):
 		parentCuryCue=self.ownerComp.par.Parentcurycue

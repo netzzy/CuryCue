@@ -115,7 +115,6 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 					ui.status="Preset {} renamed".format(self.ownerComp.name)
 					return contentComp
 			
-		self.ownerComp.par.Active=self.GetActivePresetNames()
 		
 
 	def Copycustomparup(self):

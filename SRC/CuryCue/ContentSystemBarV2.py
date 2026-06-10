@@ -111,6 +111,38 @@ class ContentSystemBar:
 		self.pendingModulesFromContentSystem = self.activeModulesFromContentSystem
 		self.Update()
 
+	def SetMode(self, mode):
+		# Mode gate owned by the bar itself: the content master only decides
+		# WHICH mode is active; how pooled rows are shown, hidden and cleaned
+		# up lives here, next to the row pool. The actual transition is
+		# deferred one frame (same coalescing pattern as ScheduleUpdate) so
+		# row force-cooks never run inside the content master's own cook.
+		# NOTE: the bar container itself is never cook-gated — its own
+		# service parexec lives inside and gating the host creates cook
+		# dependency loops; "off" hides and gates the pooled rows instead.
+		mode = str(mode).strip().lower()
+		if not self.ownerComp.allowCooking:
+			self.ownerComp.allowCooking = True
+		if mode == 'off':
+			run("op('{}').ApplyOffMode()".format(self.ownerComp.path), delayFrames=1)
+			return
+		self.ScheduleUpdate()
+
+	def ApplyOffMode(self):
+		# deferred half of SetMode('off'); ignore stale calls if the mode
+		# flipped back to v2 within the same frame
+		try:
+			sideUI = self.ownerComp.parent()
+			if str(sideUI.par.Contentbarmode.eval()).strip().lower() != 'off':
+				return
+		except Exception:
+			pass
+		self.updateScheduled = False
+		self._writeModel([])
+		self._bindRows([])
+		self._prepareFallbackPanels()
+		self._writeMetrics(0)
+
 	def SyncRowPoolFrom01(self):
 		template = self.ownerComp.op('ContentModuleStatusbarPool01')
 		if template is None:

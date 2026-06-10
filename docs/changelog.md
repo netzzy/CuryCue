@@ -1,5 +1,28 @@
 # Changelog
 
+## [2026-06-10] Content-bar mode ownership moved into the bar
+
+- `ContentSystemBarV2` now owns its mode transitions via `SetMode(mode)` /
+  deferred `ApplyOffMode()`: pooled-row show/hide/cleanup knowledge lives next
+  to the row pool, transitions are deferred one frame so row force-cooks never
+  run inside the content master's cook, and the bar container itself is never
+  cook-gated (its service parexec lives inside; gating the host caused cook
+  dependency loops). "Off" hides and gates the pooled rows instead.
+- `ContentMasterBase.ApplyContentBarMode()` slimmed to mode resolution, legacy
+  bar gating, and delegation to `SetMode()`; it reports success so the
+  per-frame `EnsureContentBarMode()` guard retries until the bar extension is
+  initialized (startup ordering safety). Removed the dead legacy-row branch
+  and duplicated row-cleanup logic.
+- Removed a stray line in `BasePresetContentClass.CheckContentComp()` that
+  assigned `GetActivePresetNames()` (a master-class method that does not exist
+  on presets) to the preset's own `Active` parameter in the malformed-preset
+  error path.
+- Affected files: `SRC/CuryCue/ContentSystemBarV2.py`,
+  `SRC/ContentClasses/BaseContentMasterClass.py`,
+  `SRC/ContentClasses/BasePresetContentClass.py`, `CuryCue201_32820.toe`,
+  `docs/changelog.md`.
+- Migrations: none.
+
 ## [2026-06-10] ContentSystemBarV2, manual preset release, content-loop optimizations
 
 - Added `ContentSystemBarV2`, the fixed-pool show-mode content side bar
