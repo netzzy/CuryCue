@@ -100,15 +100,34 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
 
         
 
+    def _CueIsDirectOnly(self, cue):
+        return str(getattr(cue, 'update_mode', 'Stored')).strip().lower() == 'directonly'
+
+    def _CueRunParsByPath(self, cue):
+        if not self._CueIsDirectOnly(cue):
+            return cue.pars_float_by_path
+
+        runParsByPath = dict()
+        for cuePar in cue.pars_float:
+            try:
+                cueParId = int(cuePar.id)
+            except:
+                cueParId = cuePar.id
+            if cueParId == -1 or cuePar.is_derived:
+                continue
+            runParsByPath[cuePar.full_par_path] = cuePar
+        return runParsByPath
+
     def RunCue(self, cue, momentary=False):
-        
+
         ui.status=("Running CUE: {}, name: {}".format(cue.id, cue.name))
         self.q.Forcestop1()
+        cueRunParsByPath = self._CueRunParsByPath(cue)
         for i in range(0, len(self.ActiveFields)):
             # Check if there is an active field in the parameters of the called key.
-            if self.ActiveFields[i].full_par_path in cue.pars_float_by_path:
+            if self.ActiveFields[i].full_par_path in cueRunParsByPath:
                 # If yes, run the cue.
-                myCue = cue.pars_float_by_path[self.ActiveFields[i].full_par_path]
+                myCue = cueRunParsByPath[self.ActiveFields[i].full_par_path]
 
                 # If the value has changed in the PO in relation to the active table or if the text in the text field has changed, run the fader.
 

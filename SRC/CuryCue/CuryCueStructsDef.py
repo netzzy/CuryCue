@@ -53,7 +53,7 @@ class CuryCueStructsDef:
         cue_name: str = ''
         memo: str = ''
         type: str = ''
-        update_mode: int = 0
+        update_mode: str = 'Stored'
         osc_bind: str = ""
         dmx_bind: int = 0
         is_enabled: bool = True

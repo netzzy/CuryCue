@@ -143,6 +143,8 @@ Switch cues using the Go button, mouse click, hotkeys Right Ctrl + Arrows, or by
 
 The || column field links cues. Double-click to enter 0 or 1. When the longest fade finishes, the next cue triggers. 
 
+The D column sets the cue's update mode. Double-click to enter 0 or 1: blank/0 is a regular Stored cue (inherits unchanged parameters from previous cues), 1 marks the cue DirectOnly — it executes only the parameters explicitly stored on that cue and leaves everything else untouched. Useful for targeted one-shot actions inside a running show.
+
 ![Untitled](https://mulberry-sole-9e5.notion.site/image/https%3A%2F%2Fs3-us-west-2.amazonaws.com%2Fsecure.notion-static.com%2F50a8323e-7be7-422d-afcf-6b8e6af432b9%2FUntitled.png?id=fea0ef57-8bce-4627-8d42-671fcb41c13e&table=block&spaceId=f21a68da-c563-4b77-b77e-738b4bcf61fc&width=2000&userId=&cache=v2)
 
 # Content Preset System (Alpha Version)

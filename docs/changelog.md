@@ -1,5 +1,22 @@
 # Changelog
 
+## [2026-06-10] Direct-only cue update mode
+
+- Added the `DirectOnly` cue execution mode on the existing `cue.update_mode`
+  field. The cue list exposes it as a narrow editable `D` column after `||`:
+  `0`/blank maps to `Stored`, `1` maps to `DirectOnly` (rendered as a small `D`
+  icon). Direct cues execute only real stored `cue_float_data` rows, not
+  inherited/derived values; existing `Stored` cues keep the previous behavior.
+- Live patch changes in `CuryCue201_32820.toe`: new `update_mode` column in
+  both cue-lister `listConfig/colDefine` tables and a `direct1` icon TOP in
+  each `listConfig`.
+- Affected files: `SRC/CuryCue/CuryCueClass.py`,
+  `SRC/CuryCue/CuryCueStructsDef.py`, `SRC/CuryCue/InTableEditBase.py`,
+  `SRC/CuryCue/TableCueOutCallBack.py`, `CuryCue201_32820.toe`, `README.md`,
+  `ADR/0018-direct-only-cue-update-mode.md`, `docs/changelog.md`.
+- Migrations: none (`update_mode` already exists; old databases keep working,
+  `0`/blank values are treated as `Stored`).
+
 ## [2026-05-31] ADR Infrastructure Edge Coverage
 
 - Added architecture decision records for operator menus, global hotkeys, output

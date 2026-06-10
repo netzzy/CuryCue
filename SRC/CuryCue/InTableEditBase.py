@@ -84,12 +84,25 @@ class InTableCueListCellEdit (InTableEditBase):
             ('comment', 'comment'),
             ('memo', 'memo'),
             ('linked', 'linked'),
+            ('D', 'update_mode'),
+            ('update_mode', 'update_mode'),
             ('frame_bind', 'frame_bind')
-            ])        
+            ])
+
+    def _cueUpdateModeFromCell(self, value):
+        value=str(value).strip().lower()
+        if value in ['1', 'd', 'dir', 'direct', 'directonly', 'direct_only', 'true', 'yes']:
+            return 'DirectOnly'
+        return 'Stored'
 
     def customFillValuesFromCell(self):
-        self.fqd['prevValue']=self.info['prevText']
-        self.fqd['newValue']=self.info['text']
+        colName=self.info.get('colName', '')
+        if colName in ['D', 'update_mode']:
+            self.fqd['prevValue']=self._cueUpdateModeFromCell(self.info['prevText'])
+            self.fqd['newValue']=self._cueUpdateModeFromCell(self.info['text'])
+        else:
+            self.fqd['prevValue']=self.info['prevText']
+            self.fqd['newValue']=self.info['text']
     def customFillKeyData(self):
         self.fqd['rec_id']=float(self.info['rowData']['id_cue'])
     def customQuery(self):
