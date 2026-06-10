@@ -18,7 +18,7 @@ def onCook(scriptOp):
 		for cue in parent.curycue.LocalCueData:
 			manualFrameBind=cue.frame_bind
 
-			scriptOp.appendRow([cue.id, int(cue.order), cue.name, cue.memo, cue.linked, _directFlag(cue), manualFrameBind] )
+			scriptOp.appendRow([cue.id, int(cue.order), cue.name, cue.memo, cue.linked, _directFlag(cue), manualFrameBind, getattr(cue, 'label_color', '')] )
 
 	#scriptOp.copy(scriptOp.inputs[0])	# no need to call .clear() above when copying
 	#scriptOp.insertRow(['color', 'size', 'shape'], 0)

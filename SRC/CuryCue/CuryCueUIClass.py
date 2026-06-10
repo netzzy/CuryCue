@@ -97,10 +97,46 @@ class CuryCueUIClass (UtilsClass):
         finally:
             self.cueSwitchBlock=False
 
+    def CueLabelColorMenuItems(self):
+        return [
+            ('Color: None', ''),
+            ('Color: Red', 'red'),
+            ('Color: Amber', 'amber'),
+            ('Color: Green', 'green'),
+            ('Color: Blue', 'blue'),
+            ('Color: Violet', 'violet'),
+        ]
+
+    def CueLabelColorFromMenuItem(self, item):
+        for (menuItem, color) in self.CueLabelColorMenuItems():
+            if item == menuItem:
+                return color
+        return None
+
+    def UpdateCueLabelColorMenu(self, row):
+        menu=self.ownerComp.op('EDITMODE/CueList/popMenu')
+        if menu is None:
+            return
+
+        currentColor=''
+        try:
+            currentColor=str(getattr(self.ownerComp.dock.LocalCueData[int(row)-1], 'label_color', '')).strip().lower()
+        except:
+            currentColor=''
+
+        checkedItems=dict()
+        for (menuItem, color) in self.CueLabelColorMenuItems():
+            checkedItems[menuItem]=1 if color == currentColor else 0
+        menu.par.Checkeditems=str(checkedItems)
+
     def CuesMenuSelector(self, info):
         print (self.CueListItemRightClicked)
         print (info)
-        if info['item'] == "Duplicate Cue Without Parameters":
+        cueLabelColor=self.CueLabelColorFromMenuItem(info['item'])
+        if cueLabelColor is not None:
+            self.ownerComp.dock.SetCueLabelColor(row = self.CueListItemRightClicked, label_color = cueLabelColor)
+            pass
+        elif info['item'] == "Duplicate Cue Without Parameters":
             self.ownerComp.dock.CueCopy(row = self.CueListItemRightClicked, _withItems=False)
             pass
         elif info['item'] == "Duplicate Cue With Parameters":

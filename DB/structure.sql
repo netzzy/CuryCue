@@ -9,8 +9,13 @@ CREATE TABLE cue (
   dmx_bind INTEGER DEFAULT NULL,
   linked INTEGER DEFAULT NULL,
   is_enabled INTEGER DEFAULT 1,
-  order_new REAL DEFAULT NULL
-, frame_bind INTEGER DEFAULT 0);
+  order_new REAL DEFAULT NULL,
+  frame_bind INTEGER DEFAULT 0,
+  label_color TEXT NOT NULL DEFAULT ''
+);
+
+-- Schema version is tracked in PRAGMA user_version (current: 1).
+-- Migrations run automatically on connect; see SRC/CuryCue/MysqlBase.py.
 
 CREATE TABLE cue_float_data (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

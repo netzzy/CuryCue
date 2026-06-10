@@ -7,6 +7,23 @@ from collections import namedtuple
 from dataclasses import dataclass
 from typing import Any
 import sqlite3
+import datetime
+
+# Versioned schema migrations. The database stamps its schema version in
+# PRAGMA user_version; on connect, pending migrations run in order after an
+# online backup of the database file. Failures must stay loud and must never
+# go through executeUpdateQuery (it swallows exceptions).
+SCHEMA_VERSION = 1
+
+def _migration_1_add_cue_label_color(cursor):
+        # Guard: pre-versioning databases may already carry the column.
+        cueFields = [row[1] for row in cursor.execute("PRAGMA table_info(cue)").fetchall()]
+        if 'label_color' not in cueFields:
+                cursor.execute("ALTER TABLE cue ADD COLUMN label_color TEXT NOT NULL DEFAULT ''")
+
+_MIGRATIONS = [
+        (1, "add cue.label_color", _migration_1_add_cue_label_color),
+]
 
 class MysqlBase:
         def __init__(self, ownerComp):
@@ -28,6 +45,7 @@ class MysqlBase:
                                 print("File does not exist")
                                 self.conn=sqlite3.connect(self.Sqlitedatabasefile)
                                 self.createNewDatabase()
+                        self.ensureDatabaseSchema()
                 
                 
                 
@@ -53,8 +71,9 @@ class MysqlBase:
                 dmx_bind INTEGER DEFAULT NULL,
                 linked INTEGER DEFAULT NULL,
                 is_enabled INTEGER DEFAULT 1,
-                order_new REAL DEFAULT NULL
-                , frame_bind INTEGER DEFAULT 0);
+                order_new REAL DEFAULT NULL,
+                frame_bind INTEGER DEFAULT 0,
+                label_color TEXT NOT NULL DEFAULT '');
 
                 CREATE TABLE cue_float_data (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,6 +112,54 @@ class MysqlBase:
 
                 # Execute the SQL commands
                 self.conn.executescript(sql_commands)
+                # New databases are created at the latest schema and never
+                # run migrations.
+                self.conn.execute("PRAGMA user_version = {}".format(SCHEMA_VERSION))
+                self.conn.commit()
+
+        def ensureDatabaseSchema(self):
+                currentVersion = self.conn.execute("PRAGMA user_version").fetchone()[0]
+                if currentVersion == SCHEMA_VERSION:
+                        return
+                if currentVersion > SCHEMA_VERSION:
+                        msg = "Database schema v{} is newer than this CuryCue build (v{}); leaving the file untouched".format(currentVersion, SCHEMA_VERSION)
+                        print(msg)
+                        ui.status = msg
+                        return
+
+                backupFile = "{}.before_migrate_v{}_{}.db".format(
+                        self.Sqlitedatabasefile, currentVersion,
+                        datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
+                try:
+                        backupConn = sqlite3.connect(backupFile)
+                        with backupConn:
+                                self.conn.backup(backupConn)
+                        backupConn.close()
+                except Exception as e:
+                        msg = "Database backup failed, migration aborted: {}".format(e)
+                        print(msg)
+                        ui.status = msg
+                        return
+
+                cursor = self.conn.cursor()
+                try:
+                        for (version, description, applyMigration) in _MIGRATIONS:
+                                if version <= currentVersion:
+                                        continue
+                                applyMigration(cursor)
+                                print("Database migration v{} applied: {}".format(version, description))
+                        self.conn.execute("PRAGMA user_version = {}".format(SCHEMA_VERSION))
+                        self.conn.commit()
+                        msg = "Database migrated to schema v{} (backup: {})".format(
+                                SCHEMA_VERSION, os.path.basename(backupFile))
+                        print(msg)
+                        ui.status = msg
+                except Exception as e:
+                        self.conn.rollback()
+                        msg = "Database migration to v{} FAILED, database left at v{}: {}".format(
+                                SCHEMA_VERSION, currentVersion, e)
+                        print(msg)
+                        ui.status = msg
 
         def DisconnectDb(self):
                 if self.conn is not None:

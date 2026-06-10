@@ -2,3 +2,4 @@ Backup/*
 SRC/.vs/*
 SRC/.deprecated/*
 TOX/private/*
+DB/*.before_migrate_*

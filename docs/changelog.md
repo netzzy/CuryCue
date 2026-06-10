@@ -1,5 +1,31 @@
 # Changelog
 
+## [2026-06-10] Versioned DB migrations and cue row colors
+
+- Added a versioned schema-migration rail in `MysqlBase`: the database stamps
+  its schema version in `PRAGMA user_version`; on connect, pending migrations
+  run in order after an automatic online backup
+  (`<db>.before_migrate_v<old>_<timestamp>.db`). Newer-than-code databases are
+  left untouched with a loud warning. Documented in ADR 0019.
+- Added cue row color labels (`cue.label_color`, migration 1): right-click a
+  cue in Edit Mode to set None/Red/Amber/Green/Blue/Violet. Rows tint via a
+  lister overlay in both cue lists; duplicating a cue copies its color. Pure
+  UI metadata — never affects cue execution (ADR 0020).
+- Live patch changes: hidden `label_color` column in both cue-lister
+  `colDefine` tables, color items + checkmarks in the Edit Mode cue popup
+  menu, and `Advancedcallbacks` enabled on both cue-list wrappers so the
+  lister fires `onInitRow` for row tinting.
+- Affected files: `SRC/CuryCue/MysqlBase.py`, `SRC/CuryCue/CuryCueClass.py`,
+  `SRC/CuryCue/CuryCueConnector.py`, `SRC/CuryCue/CuryCueStructsDef.py`,
+  `SRC/CuryCue/TableCueOutCallBack.py`, `SRC/CuryCue/CueListUICallbacks.py`,
+  `SRC/CuryCue/CueListShowmodeUICallbacks.py`, `SRC/CuryCue/CuryCueUIClass.py`,
+  `DB/structure.sql`, `DB/CuryCueSQLite.db`, `CuryCue201_32820.toe`,
+  `README.md`, `ADR/0019-database-schema-versioning-and-migrations.md`,
+  `ADR/0020-cue-row-color-ui-metadata.md`, `.gitignore`, `docs/changelog.md`.
+- Migrations: automatic on first open — `ALTER TABLE cue ADD COLUMN
+  label_color TEXT NOT NULL DEFAULT ''` with a `.before_migrate` backup
+  written next to the database file.
+
 ## [2026-06-10] Direct-only cue update mode
 
 - Added the `DirectOnly` cue execution mode on the existing `cue.update_mode`

@@ -27,8 +27,8 @@ class CuryCueConnector:
     def LoadCue(self):
         self.LocalCueData = []
         self.LocalFixtureData = []
-        fields = ['id', 'order', 'name', 'memo', 'type', 'update_mode', 'linked', 
-                  'osc_bind', 'dmx_bind', 'is_enabled', 'frame_bind']
+        fields = ['id', 'order', 'name', 'memo', 'type', 'update_mode', 'linked',
+                  'osc_bind', 'dmx_bind', 'is_enabled', 'frame_bind', 'label_color']
         myQuery = self.QUERY(table='cue', fields=fields, 
                              condition=" is_enabled='1'", conditionData=[], order=" `order` ")
         for raw_row_cue in self.getListByFields(myQuery):

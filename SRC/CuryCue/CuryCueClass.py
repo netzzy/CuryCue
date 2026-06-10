@@ -238,8 +238,8 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
         
             # print("cue: {}, withpars: {}, row: {} ".format( myCue.name, _withItems, row))
 
-        r=self.executeUpdateQuery("INSERT INTO cue (`order`, `name`, `memo`, `is_enabled`) VALUES (?, ?, ?, 1)",
-                            [myCue.order+1, myCue.name + " +", myCue.memo])
+        r=self.executeUpdateQuery("INSERT INTO cue (`order`, `name`, `memo`, `label_color`, `is_enabled`) VALUES (?, ?, ?, ?, 1)",
+                            [myCue.order+1, myCue.name + " +", myCue.memo, getattr(myCue, 'label_color', '')])
         r1=None
         if _withItems:
             for cuePar in myCue.pars_float:
@@ -269,6 +269,29 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
         self.UpdateFromDb()
         me.iop.fixparlistrender.cook(force=True)
         self.SetInitCue(1)
+
+    def SetCueLabelColor(self, row, label_color):
+        validColors=['', 'red', 'amber', 'green', 'blue', 'violet']
+        label_color=str(label_color).strip().lower()
+        if label_color not in validColors:
+            ui.status="Unknown cue color: {}".format(label_color)
+            return
+
+        try:
+            cueRow=int(row)-1
+            myCue=self.LocalCueData[cueRow]
+        except:
+            ui.status="No cue row selected for color update"
+            return
+
+        r=self.executeUpdateQuery("UPDATE cue SET label_color=? WHERE id=?", [label_color, myCue.id])
+        if r[0]:
+            ui.status="Cue color updated: {} -> {}".format(myCue.name, label_color if label_color else "none")
+            self.UpdateFromDb()
+            self.UpdateCueListRender()
+        else:
+            ui.status="Something went wrong when updating cue color"
+
     def CueDelete(self, row):
         row = int(row) - 1
         # print (row)

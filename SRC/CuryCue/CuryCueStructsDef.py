@@ -59,6 +59,7 @@ class CuryCueStructsDef:
         is_enabled: bool = True
         linked: int = 0
         frame_bind: int = 0
+        label_color: str = ''
         pars_float: Any = list
         pars_float_by_path=dict
         pars_float_by_fix_id=dict

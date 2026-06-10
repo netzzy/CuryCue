@@ -135,6 +135,10 @@ Creating a new key can be done either by duplicating an existing key or by creat
 
 Cues are typically added by duplicating. Right-click on a cue and then select "Duplicate." *Note that adding cues is not possible in Show Mode!*
 
+The same right-click menu sets a fixed row color for the cue (None, Red, Amber, Green, Blue, Violet). Colors help visually group sections of the score; they are pure UI metadata and never affect cue execution, exports, or parameter values. Duplicating a cue copies its color.
+
+Older project databases are upgraded automatically on first open: CuryCue tracks its schema version inside the SQLite file and applies pending migrations after saving a backup copy next to the database (`*.before_migrate_*.db`).
+
 ## 4. Show mode
 
 Show Mode allows only cue switching, editing cue names or memo fields, and enabling the side panel (from the View menu) if you are using the built-in preset system from VideoProjectorContent. For more information about the side panel, see the section on VideoProjectorContent. 
