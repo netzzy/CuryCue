@@ -33,12 +33,94 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 		self.ownerComp.par.Armed=1
 	def Disarm(self):
 		self.Armed=0
+
+	def _engineRoom(self):
+		room=op('/project1/Content/EngineRoom')
+		if room is None or not hasattr(room.ext, 'EngineRoomClass'):
+			return None
+		return room.ext.EngineRoomClass
+
+	def _isEngineRoomPreset(self):
+		if len(self.ownerComp.pars('Enginecapable')) == 0 or len(self.ownerComp.pars('Rendermode')) == 0:
+			return False
+		try:
+			return bool(self.ownerComp.par.Enginecapable.eval()) and self.ownerComp.par.Rendermode.eval() == 'engine_room'
+		except Exception:
+			return False
+
+	def _hasEngineRoomControls(self):
+		return len(self.ownerComp.pars('Enginecapable')) > 0 and len(self.ownerComp.pars('Rendermode')) > 0
+
+	def _cleanupEngineRoomIfNeeded(self):
+		room=self._engineRoom()
+		if room is None:
+			return
+		try:
+			active=room.IsPresetActive(self.ownerComp.path)
+		except Exception:
+			active=False
+		if active or len(self.ownerComp.pars('Enginestate')) > 0:
+			room.UpdatePreset(self.ownerComp.path)
+		return
+
+	def _updateEngineRoomPreset(self, myContentComp, armed, activefade, armingtype):
+		room=self._engineRoom()
+		if room is None:
+			if myContentComp is not None:
+				myContentComp.allowCooking=False
+			self.ownerComp.color=(0.2,0.2,0.2)
+			if len(self.ownerComp.pars('Enginestate')) > 0:
+				self.ownerComp.par.Enginestate='engine_room_missing'
+			self.LastArmed=armed
+			return
+
+		if armingtype=="byfade":
+			if activefade==0:
+				if armed:
+					self.ownerComp.par.Armed=0
+				armed=False
+			elif not armed and activefade>0:
+				self.ownerComp.par.Armed=1
+				armed=True
+
+		if myContentComp is not None:
+			myContentComp.allowCooking=False
+
+		if not armed:
+			if self.LastArmed or room.IsPresetActive(self.ownerComp.path):
+				room.ReleaseSlot(self.ownerComp.path)
+			self.ownerComp.color=(0,1,0)
+			self.LastArmed=armed
+			return
+
+		self.ownerComp.color=(1,0.3,0.3)
+		state=self.ownerComp.par.Enginestate.eval() if len(self.ownerComp.pars('Enginestate')) > 0 else ''
+		needsUpdate=self.LastArmed != armed or state not in ['ready']
+		if needsUpdate:
+			room.UpdatePreset(self.ownerComp.path)
+		newState=self.ownerComp.par.Enginestate.eval() if len(self.ownerComp.pars('Enginestate')) > 0 else state
+		lastState=self.ownerComp.fetch('engine_room_last_state', '')
+		if self.LastArmed != armed or (newState == 'ready' and lastState != 'ready'):
+			room.ResetPreset(self.ownerComp.path)
+		self.ownerComp.store('engine_room_last_state', newState)
+		self.LastArmed=armed
+		return
 		
 	def Update(self):
 		# !!!
 		myContentComp=self.ResolveContentComp()
 
 		if myContentComp is not None:
+			if self._isEngineRoomPreset():
+				self._updateEngineRoomPreset(
+					myContentComp,
+					bool(self.ownerComp.par.Armed.eval()),
+					float(self.ownerComp.par.Activefade.eval()),
+					self.ownerComp.par.Armingtype.eval())
+				return
+			elif self._hasEngineRoomControls():
+				self._cleanupEngineRoomIfNeeded()
+
 			if self.Armingtype=="byfade":
 				if self.Activefade==0:
 					self.ownerComp.par.Armed=0

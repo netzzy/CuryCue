@@ -1,5 +1,69 @@
 # Changelog
 
+## [2026-06-10] EngineRoom: shared TouchEngine slot pool (experimental, disabled by default)
+
+- Added the shared EngineRoom source set and host tox scaffold for the Phase 4
+  upstream port: EngineRoom/EngineHost classes, Engine IO helpers, timeline
+  bridge helpers, and `TOX/engine_hosts/EngineHost.v0.tox`.
+- Imported `EngineDemoPlayer` from the donor player preset as the first
+  timeline-player sample. It stays native by default, uses
+  `SOURCE_VIDEO/countdown.mp4`, exposes `PROJ1_OUT`, and now keeps timeline
+  control routed in native mode (`tx_timeline` / `tx_control` active while the
+  preset is active or armed).
+- Removed the old ad-hoc `src_Map` / `rx_image` default from the builder. The
+  timeline-player profile now creates only the control/timeline sources it
+  actually uses, and the builder records the current EngineDemoPlayer node
+  layout/docking defaults instead of resurrecting the old experiment layout.
+- Reworked `SaveEngineTox` validation around the source COMP boundary instead
+  of hard-coded unsafe-name lists: resolved references may not escape above the
+  preset source COMP; unresolved references are ignored; `/sys`, `/ui`, and
+  `/local` system refs/clones are legal. TOP output lane names in `ENGINE_IO`
+  now must match `PresetsRoutingTable`, and the retired `Mainoutput` parameter
+  plus `PROJ_OUT`/`PROJ1_OUT` builder fallbacks were removed.
+- EngineRoom runtime routing now follows the preset's declared `ENGINE_IO`
+  TOP/out lanes instead of requiring every global `PresetsRoutingTable` lane.
+  Missing/unselectable output lanes are written to `Engineiowarnings` and logged
+  once per change instead of forcing `Enginestate=no_output`.
+- Ported the donor EngineRoom preset lifecycle into `BasePresetContentClass`:
+  when an armed preset runs in `Rendermode = engine_room`, the same-name inner
+  source COMP stays parked while the outer preset requests/holds/releases a
+  shared EngineRoom slot. Native mode keeps the existing source-cooking path.
+- Slimmed `EngineHost.v0` to the generic contract path: loaded toxes now require
+  `ENGINE_CONTRACT`, input receivers get runtime names from `Routeprefix`, and
+  the old host-level map/params/timeline passthrough nodes were removed
+  (`EngineHostParamsCallbacks.py` retired with them). Output-only contracts
+  remain valid; missing required receivers fail with an explicit host status.
+- `ENGINE_IO.source_op` is now treated as a setup default, not permanent wire
+  ownership. Missing `tx_*` transmitters still get their initial source from
+  `source_op`, but route changes no longer reconnect existing transmitter
+  inputs, so user-authored `tx_control` / stream wiring survives native/engine
+  mode switches. Save validation accepts an existing matching `tx_*` input or
+  the declared setup default.
+- `Apply Slot Count` now preserves existing `/project1/Content/EngineRoom`
+  node positions and viewer states. Builder defaults are applied only when
+  missing room/slot helper nodes are first created; existing room/slot/helper
+  nodes are not visually micro-managed on rerun.
+- Documented the system: `ADR/0022-shared-engine-room-for-content-presets.md`
+  (decision), `docs/engine-room-preset-contract.md` (preset contract incl. the
+  structural boundary-scan validation rule), and
+  `docs/engine-preset-adaptation.md` (migration runbook).
+- Affected files: `SRC/CuryCue/EngineRoomBuilder.py`,
+  `SRC/CuryCue/EngineRoomClass.py`, `SRC/CuryCue/EngineIoClass.py`,
+  `SRC/CuryCue/EngineTimelineClass.py`,
+  `SRC/CuryCue/EngineTimelineSourceCallbacks.py`,
+  `SRC/CuryCue/EngineHostClass.py`,
+  `SRC/CuryCue/EngineHostParExecCallbacks.py`,
+  `SRC/ContentClasses/BasePresetContentClass.py`, `TOX/engine_hosts/`,
+  `TOX/engine_presets/EngineDemoPlayer.tox`,
+  `ADR/0022-shared-engine-room-for-content-presets.md`,
+  `docs/engine-room-preset-contract.md`, `docs/engine-preset-adaptation.md`,
+  `CuryCue201_32820.toe`, `docs/changelog.md`.
+- Migrations: none. Runtime checked on the demo player: engine mode reaches
+  `ready` on a slot, the routed selector receives the slot output, and the
+  inner source parks while the engine renders. The feature still ships
+  disabled (`Slotcount = 0`, presets `Rendermode = native`); README coverage
+  lands after further engine hardening.
+
 ## [2026-06-10] Content-bar mode ownership moved into the bar
 
 - `ContentSystemBarV2` now owns its mode transitions via `SetMode(mode)` /
