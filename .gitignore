@@ -3,3 +3,9 @@ SRC/.vs/*
 SRC/.deprecated/*
 TOX/private/*
 DB/*.before_migrate_*
+
+# Local dev / build artifacts
+__pycache__/
+*.pyc
+dev.bat
+workspace.code-workspace
