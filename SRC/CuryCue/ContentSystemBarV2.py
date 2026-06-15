@@ -1,5 +1,17 @@
-import re
+﻿import re
 import time
+
+
+TIMELINE_TRAY_DEFAULT_ORDER = [
+	'base1',
+	'EngineBadge',
+	'EngineWindowIndicator',
+	'len',
+	'frame1',
+	'frame',
+	'isPlay',
+	'ActiveFade',
+]
 
 
 class ContentSystemBarClone:
@@ -8,7 +20,19 @@ class ContentSystemBarClone:
 		self._cachedModulePath = ''
 		self._cachedModuleOp = None
 		self._cachedContentOp = None
+		self._cachedPanelOp = None
 		return
+
+	def _panelOpFromModule(self, moduleOp):
+		if moduleOp is None:
+			return None
+		panelOp = moduleOp.op('PRESET_UI')
+		try:
+			if panelOp is not None and panelOp.isPanel:
+				return panelOp
+		except Exception:
+			pass
+		return moduleOp.op(moduleOp.name)
 
 	def _refreshCache(self):
 		modulePath = str(self.ownerComp.par.Contentmodule.eval()) if hasattr(self.ownerComp.par, 'Contentmodule') else ''
@@ -16,8 +40,10 @@ class ContentSystemBarClone:
 			self._cachedModulePath = modulePath
 			self._cachedModuleOp = op(modulePath) if modulePath else None
 			self._cachedContentOp = None
+			self._cachedPanelOp = None
 			if self._cachedModuleOp is not None:
 				self._cachedContentOp = self._cachedModuleOp.op(self._cachedModuleOp.name)
+				self._cachedPanelOp = self._panelOpFromModule(self._cachedModuleOp)
 
 	def GetModuleOp(self, frame=None):
 		self._refreshCache()
@@ -28,8 +54,8 @@ class ContentSystemBarClone:
 		return self._cachedContentOp
 
 	def GetContentPanelPath(self, frame=None):
-		contentOp = self.GetContentOp(frame)
-		return contentOp.path if contentOp is not None else ''
+		self._refreshCache()
+		return self._cachedPanelOp.path if self._cachedPanelOp is not None else ''
 
 	def GetTimelinePath(self, frame=None):
 		contentOp = self.GetContentOp(frame)
@@ -149,6 +175,7 @@ class ContentSystemBar:
 			return 'ContentSystemBarV2 row-pool sync failed: Pool01 is missing'
 		templateHeader = template.op('TimelineHeader')
 		if templateHeader is not None:
+			self._storeTimelineTrayOrderFrom(templateHeader)
 			templateHeader.tags.add('forceCook')
 			templateHeader.store('contentbar_forcecook_timeline_key', '')
 		created = 1
@@ -241,6 +268,18 @@ class ContentSystemBar:
 		contentOp = moduleOp.op(moduleOp.name)
 		return contentOp if contentOp is not None else None
 
+	def _panelOpFor(self, rowOrPath):
+		moduleOp = self._moduleOpFor(rowOrPath)
+		if moduleOp is None:
+			return None
+		panelOp = moduleOp.op('PRESET_UI')
+		try:
+			if panelOp is not None and panelOp.isPanel:
+				return panelOp
+		except Exception:
+			pass
+		return moduleOp.op(moduleOp.name)
+
 	def _fallbackContentOp(self):
 		moduleOp = self._fallbackModule()
 		if moduleOp is None:
@@ -251,9 +290,9 @@ class ContentSystemBar:
 		return self._moduleOpFor(rowOrPath)
 
 	def GetContentPanelPathFor(self, rowOrPath, frame=None):
-		contentOp = self._contentOpFor(rowOrPath)
-		if contentOp is not None:
-			return contentOp.path
+		panelOp = self._panelOpFor(rowOrPath)
+		if panelOp is not None:
+			return panelOp.path
 		fallback = self.ownerComp.op('EmptyContentPanel')
 		return fallback.path if fallback is not None else ''
 
@@ -295,19 +334,19 @@ class ContentSystemBar:
 		return fallback.path if fallback is not None else ''
 
 	def GetRowHeightFor(self, rowOrPath, frame=None):
-		contentOp = self._contentOpFor(rowOrPath)
-		if contentOp is not None and hasattr(contentOp.par, 'h'):
+		panelOp = self._panelOpFor(rowOrPath)
+		if panelOp is not None and hasattr(panelOp.par, 'h'):
 			try:
-				return contentOp.par.h.eval() + 55
+				return panelOp.par.h.eval() + 55
 			except Exception:
 				pass
 		return 355
 
 	def GetRowAlignOrderFor(self, rowOrPath, frame=None):
-		contentOp = self._contentOpFor(rowOrPath)
-		if contentOp is not None and hasattr(contentOp.par, 'alignorder'):
+		panelOp = self._panelOpFor(rowOrPath)
+		if panelOp is not None and hasattr(panelOp.par, 'alignorder'):
 			try:
-				return contentOp.par.alignorder.eval()
+				return panelOp.par.alignorder.eval()
 			except Exception:
 				pass
 		return 0
@@ -363,12 +402,8 @@ class ContentSystemBar:
 		moduleOp = self._moduleOpFor(rowOrPath)
 		if moduleOp is None:
 			return ''
-		try:
-			renderMode = moduleOp.par.Rendermode.eval() if len(moduleOp.pars('Rendermode')) > 0 else 'native'
-		except Exception:
-			renderMode = 'native'
-		if renderMode != 'engine_room':
-			return 'NAT\n--'
+		if not self._moduleUsesEngineRoom(moduleOp):
+			return ''
 		try:
 			slot = str(moduleOp.par.Engineslot.eval()).strip() if len(moduleOp.pars('Engineslot')) > 0 else ''
 		except Exception:
@@ -386,11 +421,20 @@ class ContentSystemBar:
 		moduleOp = self._moduleOpFor(rowOrPath)
 		if moduleOp is None:
 			return 0
+		return 1 if self._moduleUsesEngineRoom(moduleOp) else 0
+
+	def _moduleUsesEngineRoom(self, moduleOp):
+		if moduleOp is None:
+			return False
 		try:
-			renderMode = moduleOp.par.Rendermode.eval() if len(moduleOp.pars('Rendermode')) > 0 else 'native'
+			if len(moduleOp.pars('Enginecapable')) > 0 and not bool(moduleOp.par.Enginecapable.eval()):
+				return False
 		except Exception:
-			renderMode = 'native'
-		return 1 if renderMode == 'engine_room' else 0
+			return False
+		try:
+			return len(moduleOp.pars('Rendermode')) > 0 and moduleOp.par.Rendermode.eval() == 'engine_room'
+		except Exception:
+			return False
 
 	def GetEngineWindowAvailableFor(self, rowOrPath, frame=None):
 		moduleOp = self._moduleOpFor(rowOrPath)
@@ -633,8 +677,12 @@ class ContentSystemBar:
 			if hasattr(getCurFrame.par, 'renameto'):
 				self._setConstant(getCurFrame.par.renameto, '')
 		self._patchTimelineTextExpressions(header, hasTimeline)
-		self._patchEngineBadge(header, active)
-		self._patchEngineWindowIndicator(header, active)
+		showEngineBadge = self._patchEngineBadge(header, active)
+		showEngineWindow = self._patchEngineWindowIndicator(header, active)
+		self._applyTimelineTrayOrder(header, {
+			'EngineBadge': showEngineBadge,
+			'EngineWindowIndicator': showEngineWindow,
+		})
 		self._setTimelineCursorVisible(header, hasTimeline)
 		self._forceCookTaggedTimelineOpsOnce(header, timelineOp, hasTimeline)
 
@@ -714,38 +762,148 @@ class ContentSystemBar:
 			}.items():
 				if hasattr(comp.par, parName):
 					self._setConstant(comp.par[parName], value)
-			order = ['base1', 'len', 'frame1', 'frame', 'isPlay', 'EngineWindowIndicator', 'EngineBadge', 'ActiveFade']
-			for index, childName in enumerate(order):
-				child = header.op(childName)
-				if child is None or len(child.outputConnectors) < 1 or len(comp.inputConnectors) <= index:
-					continue
-				try:
-					connected = len(comp.inputs) > index and comp.inputs[index] == child
-				except Exception:
-					connected = False
-				if connected:
-					continue
-				try:
-					comp.inputConnectors[index].disconnect()
-				except Exception:
-					pass
-				try:
-					comp.inputConnectors[index].connect(child.outputConnectors[0])
-				except Exception:
-					pass
 		return badge
+
+	def _timelineTrayInputOwnerName(self, header, inputOp):
+		if header is None or inputOp is None:
+			return ''
+		try:
+			if inputOp.parent() == header:
+				return inputOp.name
+			parentOp = inputOp.parent()
+			if parentOp is not None and parentOp.parent() == header:
+				return parentOp.name
+		except Exception:
+			return ''
+		return ''
+
+	def _timelineTrayOrderFrom(self, header):
+		comp = header.op('comp2') if header is not None else None
+		if comp is None:
+			return []
+		order = []
+		try:
+			for inputOp in comp.inputs:
+				name = self._timelineTrayInputOwnerName(header, inputOp)
+				if name and name not in order:
+					order.append(name)
+		except Exception:
+			return []
+		return order
+
+	def _normalizeTimelineTrayOrder(self, order):
+		result = []
+		for name in order:
+			if name and name not in result:
+				result.append(name)
+		for name in TIMELINE_TRAY_DEFAULT_ORDER:
+			if name in result:
+				continue
+			defaultIndex = TIMELINE_TRAY_DEFAULT_ORDER.index(name)
+			insertAt = len(result)
+			for laterName in TIMELINE_TRAY_DEFAULT_ORDER[defaultIndex + 1:]:
+				if laterName in result:
+					insertAt = result.index(laterName)
+					break
+			result.insert(insertAt, name)
+		return result
+
+	def _storeTimelineTrayOrderFrom(self, header):
+		order = self._normalizeTimelineTrayOrder(self._timelineTrayOrderFrom(header))
+		if order:
+			self.ownerComp.store('contentbar_timeline_tray_order', order)
+		return order
+
+	def _timelineTrayOrderFor(self, header):
+		try:
+			stored = self.ownerComp.fetch('contentbar_timeline_tray_order', None)
+			if isinstance(stored, (list, tuple)) and stored:
+				return self._normalizeTimelineTrayOrder(list(stored))
+		except Exception:
+			pass
+		templateHeader = self.ownerComp.op('ContentModuleStatusbarPool01/TimelineHeader')
+		if templateHeader is not None:
+			order = self._timelineTrayOrderFrom(templateHeader)
+			if order:
+				return self._normalizeTimelineTrayOrder(order)
+		order = self._timelineTrayOrderFrom(header)
+		return self._normalizeTimelineTrayOrder(order if order else list(TIMELINE_TRAY_DEFAULT_ORDER))
+
+	def _timelineTraySourceConnector(self, header, childName):
+		child = header.op(childName) if header is not None else None
+		if child is None or len(child.outputConnectors) < 1:
+			return None
+		return child.outputConnectors[0]
+
+	def _applyTimelineTrayOrder(self, header, optionalVisible=None):
+		comp = header.op('comp2') if header is not None else None
+		if comp is None:
+			return
+		optionalVisible = optionalVisible or {}
+		fullOrder = self._timelineTrayOrderFor(header)
+		visibleOrder = [name for name in fullOrder if optionalVisible.get(name, True)]
+		for index, childName in enumerate(visibleOrder):
+			if len(comp.inputConnectors) <= index:
+				continue
+			connector = self._timelineTraySourceConnector(header, childName)
+			if connector is None:
+				continue
+			try:
+				inputOp = comp.inputs[index] if len(comp.inputs) > index else None
+				connected = self._timelineTrayInputOwnerName(header, inputOp) == childName
+			except Exception:
+				connected = False
+			if connected:
+				continue
+			try:
+				comp.inputConnectors[index].disconnect()
+			except Exception:
+				pass
+			try:
+				comp.inputConnectors[index].connect(connector)
+			except Exception:
+				pass
+		ownedNames = set(fullOrder + list(TIMELINE_TRAY_DEFAULT_ORDER))
+		for index in range(len(visibleOrder), len(comp.inputConnectors)):
+			try:
+				inputOp = comp.inputs[index] if len(comp.inputs) > index else None
+				ownerName = self._timelineTrayInputOwnerName(header, inputOp)
+			except Exception:
+				ownerName = ''
+			if ownerName not in ownedNames:
+				continue
+			try:
+				comp.inputConnectors[index].disconnect()
+			except Exception:
+				pass
+		return
+
+	def _setTrayIconCooking(self, icon, enabled):
+		if icon is None:
+			return
+		try:
+			icon.allowCooking = True
+			icon.cook(force=True, recurse=True)
+		except Exception:
+			pass
+		try:
+			icon.allowCooking = bool(enabled)
+		except Exception:
+			pass
 
 	def _patchEngineBadge(self, header, active):
 		badge = self._ensureEngineBadge(header)
 		if badge is None:
-			return
+			return False
+		moduleOp = self._moduleOpFor(header.parent())
+		showBadge = active and self._moduleUsesEngineRoom(moduleOp)
 		if hasattr(badge.par, 'Text'):
-			if active:
+			if showBadge:
 				self._setExpression(badge.par.Text, "op('{}').ext.ContentSystemBar.GetEngineBadgeTextFor(parent(2), absTime.frame)".format(self.ownerComp.path))
 			else:
 				self._setConstant(badge.par.Text, '')
 		if hasattr(badge.par, 'Mode'):
-			if active:
+			if showBadge:
 				self._setExpression(badge.par.Mode, "op('{}').ext.ContentSystemBar.GetEngineBadgeModeFor(parent(2), absTime.frame)".format(self.ownerComp.path))
 			else:
 				self._setConstant(badge.par.Mode, 0)
@@ -763,12 +921,15 @@ class ContentSystemBar:
 		indicator = badge.op('indicator') if hasattr(badge, 'op') else None
 		if indicator is not None and hasattr(indicator.par, 'text'):
 			self._setExpression(indicator.par.text, "parent().par.Text.eval() + ('' if absTime.frame >= 0 else '')")
+		self._setTrayIconCooking(badge, showBadge)
+		return showBadge
 
 	def _patchEngineWindowIndicator(self, header, active):
 		indicator = self._ensureEngineWindowIndicator(header)
 		if indicator is None:
-			return
-		if active:
+			return False
+		showIndicator = active and self.GetEngineWindowAvailableFor(header.parent())
+		if showIndicator:
 			availableExpr = "op('{}').ext.ContentSystemBar.GetEngineWindowAvailableFor(parent(2), absTime.frame)".format(self.ownerComp.path)
 			if hasattr(indicator.par, 'Text'):
 				self._setConstant(indicator.par.Text, 'WIN')
@@ -779,6 +940,8 @@ class ContentSystemBar:
 				self._setConstant(indicator.par.Text, '')
 			if hasattr(indicator.par, 'Mode'):
 				self._setConstant(indicator.par.Mode, 0)
+		self._setTrayIconCooking(indicator, showIndicator)
+		return showIndicator
 
 	def _patchTimelineTextExpressions(self, header, hasTimeline):
 		timelineControls = ['frame', 'frame1', 'len', 'isPlay']
@@ -940,13 +1103,14 @@ class ContentSystemBar:
 			if i < len(modules):
 				moduleName, moduleOp = modules[i]
 				contentOp, timelineOp, clockOp, waveformOp = self._timelineInfo(moduleOp)
-				contentHeight = self._contentHeight(contentOp)
+				panelOp = self._panelOpFor(moduleOp.path)
+				contentHeight = self._contentHeight(panelOp)
 				totalHeight += 55 + contentHeight
 				self._setConstant(row.par.Contentmodule, moduleOp.path)
 				self._setConstant(row.par.display, True)
 				self._setConstant(row.par.enable, True)
 				self._setConstant(row.par.h, 55 + contentHeight)
-				self._setConstant(row.par.alignorder, self._safePar(contentOp, 'alignorder', 0))
+				self._setConstant(row.par.alignorder, self._safePar(panelOp, 'alignorder', 0))
 				if hasattr(row.par, 'alignallow'):
 					self._setConstant(row.par.alignallow, 'allow')
 				if hasattr(row.par, 'crop'):
@@ -957,7 +1121,7 @@ class ContentSystemBar:
 					self._setConstant(row.par.bottomborder, 'bordera')
 				row.allowCooking = True
 				self._bindTimelineHeader(row, moduleOp, timelineOp, clockOp, waveformOp, True)
-				self._bindPresetPanel(row, contentOp, contentHeight, True)
+				self._bindPresetPanel(row, panelOp, contentHeight, True)
 			else:
 				needsHiddenCook = self._rowNeedsHiddenCook(row)
 				self._setConstant(row.par.display, False)

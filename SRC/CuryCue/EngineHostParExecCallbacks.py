@@ -15,8 +15,8 @@ def onPulse(par):
 		host.LoadPreset()
 	elif par.name == 'Clearpreset':
 		host.ClearPreset()
-	elif par.name == 'Resetfeedbacks':
-		host.ResetFeedbacks()
+	elif par.name == 'Resetpreset':
+		host.ResetLoadedPreset()
 	return
 
 
@@ -29,7 +29,7 @@ def onValueChange(par, prev):
 	elif par.name == 'Clearrequest' and host.ConsumeCommand('Clearrequest'):
 		host.ClearPreset()
 	elif par.name == 'Resetrequest' and host.ConsumeCommand('Resetrequest'):
-		host.ResetFeedbacks()
+		host.ResetLoadedPreset()
 	elif par.name == 'Openwindowrequest' and host.ConsumeCommand('Openwindowrequest'):
 		host.OpenPresetWindow()
 	return

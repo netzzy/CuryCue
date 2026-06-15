@@ -4,13 +4,39 @@ import re
 
 TOX_DIR = 'TOX/engine_presets'
 HOST_TOX_PATH = 'TOX/engine_hosts/EngineHost.v0.tox'
+PRESET_UI_NAME = 'PRESET_UI'
+PRESET_UI_COLOR = (0.1, 0.6, 0.9)
+PRESET_UI_DEFAULT_W = 960
+PRESET_UI_DEFAULT_H = 300
 
-ENGINE_IO_HEADERS = ['name', 'kind', 'dir', 'required', 'local_op', 'source_op']
-ENGINE_CONTRACT_HEADERS = ['name', 'kind', 'dir', 'required', 'local_op']
-ENGINE_SETTINGS_HEADERS = ['name', 'source_par', 'target_par', 'kind', 'required']
-ENGINE_IO_KINDS = ['top', 'chop']
-ENGINE_IO_DIRECTIONS = ['in', 'out']
-ENGINE_IO_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
+ENGINE_IN_HEADERS = ['name', 'transmitter', 'receiver', 'kind', 'required']
+ENGINE_OUT_HEADERS = ['route', 'source_node', 'kind', 'required']
+LEGACY_ENGINE_IO_HEADERS = ['name', 'kind', 'dir', 'required', 'transmitter', 'receiver']
+ENGINE_VALIDATION_HEADERS = ['problem', 'op', 'where', 'reference']
+ENGINE_KINDS = ['top', 'chop', 'dat']
+ENGINE_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
+ENGINE_ROOM_LAYOUT = {
+	'EngineRoomPulseExec': (-1800, 500),
+	'EngineIoClass': (-1625, 500),
+	'EngineRoomStateExec': (-1800, 375),
+	'ENGINE_ROOM_BLACK': (-1625, 375),
+	'ENGINE_VALIDATION': (-1800, 250, 130, 90),
+	'ENGINE_IN': (-1800, 25, 560, 162),
+	'ENGINE_OUT': (-1800, -175, 562, 168),
+	'PRESET_UI': (-1175, 75, 241, 107),
+	'src_Timeline': (-850, -50),
+	'EngineTimelineClass': (-850, -175),
+	'src_Timeline_callbacks': (-700, -175),
+}
+ENGINE_ROOM_ANNOTATION = {
+	'name': 'annotate3',
+	'title': 'Engine Room',
+	'nodeX': -1834,
+	'nodeY': -231,
+	'nodeWidth': 1555,
+	'nodeHeight': 888,
+	'color': (0.5, 0.35, 0.05),
+}
 # Engine sources must be self-contained: a saved tox runs in a separate
 # TouchEngine process where nothing above the source COMP exists. The single
 # validation criterion is structural — a reference may point anywhere INSIDE
@@ -175,11 +201,95 @@ def _set_expr(par, expr):
 
 def _set_read_only(par, state=True):
 	if par is None:
-		return
+		return None
 	try:
 		par.readOnly = bool(state)
 	except Exception:
 		pass
+	return par
+
+
+def _set_start_section(par, state=True):
+	if par is None:
+		return None
+	try:
+		par.startSection = bool(state)
+	except Exception:
+		pass
+	return par
+
+
+def _set_node_layout(op_obj, layout_name=None):
+	if op_obj is None:
+		return None
+	pos = ENGINE_ROOM_LAYOUT.get(layout_name or op_obj.name, None)
+	if pos is None:
+		return op_obj
+	try:
+		op_obj.nodeX = pos[0]
+		op_obj.nodeY = pos[1]
+		if len(pos) > 2:
+			op_obj.nodeWidth = pos[2]
+			op_obj.nodeHeight = pos[3]
+	except Exception:
+		pass
+	return op_obj
+
+
+def _preset_armed(outer):
+	try:
+		return bool(outer is not None and len(outer.pars('Armed')) > 0 and outer.par.Armed.eval())
+	except Exception:
+		return False
+
+
+def _ensure_engine_room_annotation(outer):
+	annotation = _op(outer, ENGINE_ROOM_ANNOTATION['name'])
+	if annotation is None:
+		try:
+			annotation = outer.create(annotateCOMP, ENGINE_ROOM_ANNOTATION['name'])
+		except Exception:
+			return None
+	if annotation is None or annotation.OPType != 'annotateCOMP':
+		return None
+	enclose_pars = annotation.pars('encloseops')
+	enclose_par = enclose_pars[0] if enclose_pars else None
+	old_expr = ''
+	old_value = None
+	if enclose_par is not None:
+		try:
+			old_expr = enclose_par.expr
+		except Exception:
+			old_expr = ''
+		try:
+			old_value = enclose_par.eval()
+		except Exception:
+			old_value = enclose_par.val
+		_set_constant(enclose_par, False)
+	try:
+		annotation.nodeX = ENGINE_ROOM_ANNOTATION['nodeX']
+		annotation.nodeY = ENGINE_ROOM_ANNOTATION['nodeY']
+		annotation.nodeWidth = ENGINE_ROOM_ANNOTATION['nodeWidth']
+		annotation.nodeHeight = ENGINE_ROOM_ANNOTATION['nodeHeight']
+		annotation.color = ENGINE_ROOM_ANNOTATION['color']
+	except Exception:
+		pass
+	for par_name, value in [
+		('Titletext', ENGINE_ROOM_ANNOTATION['title']),
+		('Titleheight', 30),
+		('Titlealign', 'left'),
+		('Mode', 'annotate'),
+		('includeinorder', True),
+	]:
+		pars = annotation.pars(par_name)
+		if pars:
+			_set_constant(pars[0], value)
+	if enclose_par is not None:
+		if old_expr:
+			_set_expr(enclose_par, old_expr)
+		else:
+			_set_constant(enclose_par, old_value)
+	return annotation
 
 
 def _ensure_engine_room_class_dat(room):
@@ -211,8 +321,7 @@ def _ensure_engine_io_class_dat(outer):
 	dat = _op(outer, 'EngineIoClass')
 	if dat is None:
 		dat = outer.create(textDAT, 'EngineIoClass')
-	dat.nodeX = -850
-	dat.nodeY = 225
+	_set_node_layout(dat)
 	dat.par.file = 'SRC/CuryCue/EngineIoClass.py'
 	dat.par.syncfile = True
 	dat.par.language = 'python'
@@ -251,8 +360,6 @@ def _ensure_engine_timeline_class_dat(outer):
 	dat = _op(outer, 'EngineTimelineClass')
 	if dat is None:
 		dat = outer.create(textDAT, 'EngineTimelineClass')
-	dat.nodeX = -850
-	dat.nodeY = -175
 	dat.par.file = 'SRC/CuryCue/EngineTimelineClass.py'
 	dat.par.syncfile = True
 	dat.par.language = 'python'
@@ -260,9 +367,10 @@ def _ensure_engine_timeline_class_dat(outer):
 	timeline = _op(outer, 'src_Timeline')
 	if timeline is not None:
 		try:
-			dat.dock = timeline
+			dat.dock = None
 		except Exception:
 			pass
+	_set_node_layout(dat)
 	_install_extension(
 		outer,
 		'EngineTimelineClass',
@@ -407,6 +515,139 @@ def _ensure_slotcount_exec(room):
 	return pex
 
 
+SETUP_NO_TARGET = '__none__'
+SETUP_EXCLUDED_PRESETS = set(['EngineRoom', 'presetTemplate'])
+
+
+def _content_preset_ops(content):
+	if content is None:
+		return []
+	names = []
+	finder = _op(content, 'FindContentPresets')
+	if finder is not None:
+		try:
+			for row in range(1, finder.numRows):
+				name = finder[row, 0].val.strip()
+				if name:
+					names.append(name)
+		except Exception:
+			names = []
+	if not names:
+		try:
+			names = [child.name for child in content.children if 'ContentPreset' in child.tags]
+		except Exception:
+			names = []
+	result = []
+	seen = set()
+	for name in names:
+		if name in seen:
+			continue
+		seen.add(name)
+		preset = _op(content, name)
+		if preset is not None:
+			result.append(preset)
+	return result
+
+
+def _is_setup_candidate(preset):
+	if preset is None:
+		return False
+	if preset.name in SETUP_EXCLUDED_PRESETS:
+		return False
+	if 'ContentPreset' not in preset.tags:
+		return False
+	if _op(preset, preset.name) is None:
+		return False
+	return True
+
+
+def _populate_setup_targets(room):
+	if isinstance(room, str):
+		room = op(room)
+	if room is None:
+		return []
+	content = room.parent()
+	candidates = sorted([preset.name for preset in _content_preset_ops(content) if _is_setup_candidate(preset)])
+	if candidates:
+		names = candidates
+		labels = candidates
+		default_name = candidates[0]
+	else:
+		names = [SETUP_NO_TARGET]
+		labels = ['(no candidates)']
+		default_name = SETUP_NO_TARGET
+	if len(room.pars('Setuptarget')) > 0:
+		par = room.par.Setuptarget
+		try:
+			current = par.eval()
+		except Exception:
+			current = None
+		par.menuNames = names
+		par.menuLabels = labels
+		selected = current if current in names else default_name
+		par.menuIndex = names.index(selected) if selected in names else 0
+	else:
+		_ensure_menu(room, 'Setup', 'Setuptarget', names, labels, default_name, 'Setup Target')
+	return candidates
+
+
+def RunPresetSetup(room):
+	if isinstance(room, str):
+		room = op(room)
+	if room is None:
+		raise Exception('No EngineRoom COMP specified')
+	if len(room.pars('Setuptarget')) == 0:
+		_populate_setup_targets(room)
+		raise Exception('Setup target menu is missing')
+	target = room.par.Setuptarget.eval()
+	if not target or target == SETUP_NO_TARGET:
+		ui.status = 'EngineRoom setup skipped: no candidate preset selected'
+		return False
+	content = room.parent()
+	preset = _op(content, target)
+	if not _is_setup_candidate(preset):
+		_populate_setup_targets(room)
+		raise Exception('{} is not a valid ContentPreset setup target'.format(target))
+	SetupPreset(preset)
+	_populate_setup_targets(room)
+	ui.status = 'EngineRoom setup applied: {}'.format(preset.path)
+	return True
+
+
+def _ensure_setup_exec(room):
+	pex = _op(room, 'EngineRoomSetupExec')
+	if pex is None:
+		pex = room.create(parameterexecuteDAT, 'EngineRoomSetupExec')
+		pex.nodeX = -500
+		pex.nodeY = 280
+	pex.par.op = '..'
+	pex.par.pars = 'Setuppreset Setuprefresh'
+	pex.par.valuechange = False
+	pex.par.valueschanged = False
+	pex.par.onpulse = True
+	pex.par.custom = True
+	pex.par.builtin = False
+	pex.text = """def onPulse(par):
+\troom = parent()
+\tbuilderOp = room.parent().op('EngineRoomBuilder')
+\tif builderOp is None:
+\t\tui.status = 'EngineRoom setup failed: EngineRoomBuilder is missing'
+\t\treturn
+\tif par.name == 'Setuprefresh':
+\t\tcandidates = builderOp.module._populate_setup_targets(room)
+\t\tui.status = 'EngineRoom setup targets refreshed: {}'.format(len(candidates))
+\t\treturn
+\tif par.name == 'Setuppreset':
+\t\ttry:
+\t\t\tbuilderOp.module.RunPresetSetup(room)
+\t\texcept Exception as e:
+\t\t\tui.status = 'EngineRoom setup failed: {}'.format(e)
+\t\t\traise
+\treturn
+"""
+	return pex
+
+
 def _source_main_top_name(outer):
 	# Resolve the source's own main TOP output by structure, not by a baked-in
 	# name: the op feeding the source's first TOP output connector, falling
@@ -431,32 +672,75 @@ def _source_main_top_name(outer):
 	return names[0] if len(names) == 1 else ''
 
 
-def _ensure_engine_io(outer):
-	table = _op(outer, 'ENGINE_IO')
+def _source_top_for_route(outer, route_name, allow_main_fallback=False):
+	source = _op(outer, outer.name)
+	if source is None:
+		return ''
+	route_name = str(route_name or '').strip()
+	names = []
+	if route_name:
+		names.append(route_name)
+	default_route = _default_routing_output_name(outer.parent())
+	if allow_main_fallback or (route_name and route_name == default_route):
+		main_name = _source_main_top_name(outer)
+		if main_name and main_name not in names:
+			names.append(main_name)
+	for name in names:
+		try:
+			top = source.op(name)
+			if top is not None and str(top.family) == 'TOP':
+				return top.name
+		except Exception:
+			pass
+	return ''
+
+
+def _ensure_engine_in(outer):
+	table = _op(outer, 'ENGINE_IN')
 	if table is None:
-		table = outer.create(tableDAT, 'ENGINE_IO')
-	table.nodeX = -850
-	table.nodeY = 425
-	table.viewer = True
+		table = outer.create(tableDAT, 'ENGINE_IN')
+		table.viewer = True
+	_set_node_layout(table)
 	headers = _table_headers(table)
-	rows = _table_rows(table) if headers else []
-	if headers != ENGINE_IO_HEADERS or not rows:
+	if headers != ENGINE_IN_HEADERS:
 		table.clear()
-		table.appendRow(ENGINE_IO_HEADERS)
-		lane = _default_routing_output_name(outer.parent()) or 'main'
-		table.appendRow([lane, 'top', 'out', '1', _source_main_top_name(outer), ''])
+		table.appendRow(ENGINE_IN_HEADERS)
 	return table
 
 
-def _upsert_engine_io_row(outer, values):
-	table = _ensure_engine_io(outer)
+def _ensure_engine_out(outer, create_default=True):
+	table = _op(outer, 'ENGINE_OUT')
+	if table is None:
+		table = outer.create(tableDAT, 'ENGINE_OUT')
+		table.viewer = True
+	_set_node_layout(table)
 	headers = _table_headers(table)
-	if headers != ENGINE_IO_HEADERS:
-		return table
-	row_name = values[0]
+	if headers != ENGINE_OUT_HEADERS:
+		table.clear()
+		table.appendRow(ENGINE_OUT_HEADERS)
+	rows = _table_rows(table, 'route')
+	if create_default:
+		existing_routes = set([row.get('route', '') for row in rows])
+		output_names = _routing_output_names(outer.parent())
+		if not output_names:
+			output_names = ['main']
+		for lane in output_names:
+			if lane in existing_routes:
+				continue
+			if lane != 'main' and _op(outer, lane) is None:
+				continue
+			source_node = _source_top_for_route(outer, lane, allow_main_fallback=(lane == 'main'))
+			if not source_node:
+				continue
+			table.appendRow([lane, source_node, 'top', '1'])
+	return table
+
+
+def _upsert_table_row(table, values, key_index):
+	row_name = values[key_index]
 	target_row = -1
 	for row in range(1, table.numRows):
-		if table[row, 0].val.strip() == row_name:
+		if table[row, key_index].val.strip() == row_name:
 			target_row = row
 			break
 	if target_row < 0:
@@ -467,52 +751,33 @@ def _upsert_engine_io_row(outer, values):
 	return table
 
 
-def _upsert_engine_settings_row(outer, values):
-	table = _ensure_engine_settings(outer)
+def _upsert_engine_in_row(outer, values):
+	table = _ensure_engine_in(outer)
 	headers = _table_headers(table)
-	if headers != ENGINE_SETTINGS_HEADERS:
+	if headers != ENGINE_IN_HEADERS:
 		return table
-	row_name = values[0]
-	target_row = -1
-	for row in range(1, table.numRows):
-		if table[row, 0].val.strip() == row_name:
-			target_row = row
-			break
-	if target_row < 0:
-		table.appendRow(values)
-		return table
-	for col, value in enumerate(values):
-		table[target_row, col] = value
-	return table
+	return _upsert_table_row(table, values, 0)
 
 
-def _delete_engine_settings_rows(outer, names):
-	table = _ensure_engine_settings(outer)
-	targets = set(names)
-	for row in range(table.numRows - 1, 0, -1):
-		if table[row, 0].val.strip() in targets:
-			table.deleteRow(row)
-	return table
+def _upsert_engine_out_row(outer, values):
+	table = _ensure_engine_out(outer, create_default=False)
+	headers = _table_headers(table)
+	if headers != ENGINE_OUT_HEADERS:
+		return table
+	return _upsert_table_row(table, values, 0)
 
 
 def _ensure_timeline_io_rows(outer):
-	_upsert_engine_io_row(outer, ['timeline', 'chop', 'in', '0', 'rx_timeline', 'src_Timeline'])
-	_upsert_engine_io_row(outer, ['status', 'chop', 'out', '0', 'out_Status', ''])
+	_upsert_engine_in_row(outer, ['timeline', 'tx_timeline', 'rx_timeline', 'chop', '0'])
+	_upsert_engine_out_row(outer, ['status', 'out_Status', 'chop', '0'])
 	return
 
 
-def _ensure_engine_settings(outer):
+def _remove_legacy_engine_settings(outer):
 	table = _op(outer, 'ENGINE_SETTINGS')
-	if table is None:
-		table = outer.create(tableDAT, 'ENGINE_SETTINGS')
-	table.nodeX = -850
-	table.nodeY = 550
-	table.viewer = True
-	headers = _table_headers(table)
-	if headers != ENGINE_SETTINGS_HEADERS:
-		table.clear()
-		table.appendRow(ENGINE_SETTINGS_HEADERS)
-	return table
+	if table is not None:
+		table.destroy()
+	return
 
 
 def _table_headers(table):
@@ -521,7 +786,7 @@ def _table_headers(table):
 	return [table[0, col].val.strip() for col in range(table.numCols)]
 
 
-def _table_rows(table):
+def _table_rows(table, required_key='name'):
 	headers = _table_headers(table)
 	rows = []
 	if not headers:
@@ -530,7 +795,7 @@ def _table_rows(table):
 		item = {}
 		for col, key in enumerate(headers):
 			item[key] = table[rowIndex, col].val.strip() if col < table.numCols else ''
-		if item.get('name', ''):
+		if not required_key or item.get(required_key, ''):
 			rows.append(item)
 	return rows
 
@@ -614,104 +879,86 @@ def _sync_engine_window_pars(outer):
 	return info
 
 
-def ReadEngineIO(outer):
-	if isinstance(outer, str):
-		outer = op(outer)
+def _legacy_engine_io_rows(outer):
 	table = _op(outer, 'ENGINE_IO')
-	return _table_rows(table)
+	return _table_rows(table, 'name')
 
 
-def ReadEngineSettings(outer):
+def _legacy_input_row(row):
+	return [
+		row.get('name', ''),
+		row.get('transmitter', '') or 'tx_{}'.format(row.get('name', '')),
+		row.get('receiver', ''),
+		row.get('kind', ''),
+		row.get('required', ''),
+	]
+
+
+def _legacy_output_row(row):
+	return [
+		row.get('name', ''),
+		row.get('transmitter', ''),
+		row.get('kind', ''),
+		row.get('required', ''),
+	]
+
+
+def MigrateEngineIOTables(outer, destroy_legacy=False):
 	if isinstance(outer, str):
 		outer = op(outer)
-	table = _ensure_engine_settings(outer)
-	return _table_rows(table)
+	if outer is None:
+		return False
+	legacy = _op(outer, 'ENGINE_IO')
+	legacy_rows = _legacy_engine_io_rows(outer)
+	if not legacy_rows:
+		return False
+	in_table = _ensure_engine_in(outer)
+	out_table = _ensure_engine_out(outer, create_default=False)
+	if not _table_rows(in_table, 'name'):
+		for row in legacy_rows:
+			if row.get('dir', '').lower() == 'in':
+				in_table.appendRow(_legacy_input_row(row))
+	if not _table_rows(out_table, 'route'):
+		for row in legacy_rows:
+			if row.get('dir', '').lower() == 'out':
+				out_table.appendRow(_legacy_output_row(row))
+	if destroy_legacy and legacy is not None:
+		try:
+			legacy.destroy()
+		except Exception:
+			pass
+	return True
+
+
+def ReadEngineIn(outer):
+	if isinstance(outer, str):
+		outer = op(outer)
+	table = _op(outer, 'ENGINE_IN')
+	rows = _table_rows(table, 'name')
+	if rows:
+		return rows
+	return [_legacy_input_row(row) for row in _legacy_engine_io_rows(outer) if row.get('dir', '').lower() == 'in']
+
+
+def ReadEngineOut(outer):
+	if isinstance(outer, str):
+		outer = op(outer)
+	table = _op(outer, 'ENGINE_OUT')
+	rows = _table_rows(table, 'route')
+	if rows:
+		return rows
+	return [_legacy_output_row(row) for row in _legacy_engine_io_rows(outer) if row.get('dir', '').lower() == 'out']
+
+
+def ReadEngineIO(outer):
+	# Legacy API retained only for old tooling during the schema migration.
+	if isinstance(outer, str):
+		outer = op(outer)
+	return _legacy_engine_io_rows(outer)
 
 
 def _required(value):
 	return str(value).strip().lower() not in ['', '0', 'false', 'no', 'off']
-
-
-def _setting_kind(kind):
-	kind = str(kind or '').strip().lower()
-	return kind if kind in ['file', 'str', 'float', 'int', 'toggle'] else 'str'
-
-
-def _setting_value(value, kind):
-	kind = _setting_kind(kind)
-	if kind in ['file', 'str']:
-		return str(value)
-	if kind == 'float':
-		return float(value)
-	if kind == 'int':
-		return int(float(value))
-	if kind == 'toggle':
-		return bool(value)
-	return value
-
-
-def _ensure_setting_par(source, par_name, kind):
-	if source is None or not par_name:
-		return None
-	existing = source.pars(par_name)
-	if len(existing) > 0:
-		return existing[0]
-	kind = _setting_kind(kind)
-	if kind == 'file':
-		return _ensure_file(source, 'Engine Settings', par_name, '', par_name)
-	if kind == 'float':
-		return _ensure_float(source, 'Engine Settings', par_name, 0, par_name)
-	if kind == 'int':
-		return _ensure_int(source, 'Engine Settings', par_name, 0, par_name)
-	if kind == 'toggle':
-		return _ensure_toggle(source, 'Engine Settings', par_name, False, par_name)
-	return _ensure_str(source, 'Engine Settings', par_name, '', par_name)
-
-
-def SyncEngineSettings(outer, source=None):
-	if isinstance(outer, str):
-		outer = op(outer)
-	if outer is None:
-		raise Exception('No preset specified')
-	source = source if source is not None else _op(outer, outer.name)
-	if source is None:
-		raise Exception('{} has no same-name source'.format(outer.path))
-	rows = ReadEngineSettings(outer)
-	errors = []
-	for row in rows:
-		name = row.get('name', '')
-		source_par = row.get('source_par', '')
-		target_par = row.get('target_par', '')
-		kind = _setting_kind(row.get('kind', ''))
-		required = _required(row.get('required', ''))
-		label = name or source_par or target_par
-		if not source_par or not target_par:
-			if required:
-				errors.append('{} has empty source_par or target_par'.format(label))
-			continue
-		src = outer.pars(source_par)
-		if len(src) == 0:
-			if required:
-				errors.append('{} missing outer parameter {}'.format(label, source_par))
-			continue
-		try:
-			value = _setting_value(src[0].eval(), kind)
-		except Exception as e:
-			if required:
-				errors.append('{} cannot read {} as {}: {}'.format(label, source_par, kind, e))
-			continue
-		if required and kind in ['file', 'str'] and not str(value).strip():
-			errors.append('{} is required but empty'.format(label))
-			continue
-		dst = _ensure_setting_par(source, target_par, kind)
-		if dst is None:
-			if required:
-				errors.append('{} cannot create inner parameter {}'.format(label, target_par))
-			continue
-		_set_constant(dst, value)
-	if errors:
-		raise Exception('ENGINE_SETTINGS sync failed: {}'.format('; '.join(errors)))
-	return rows
 
 
 def _kind_to_family(kind):
@@ -747,6 +994,91 @@ def _set_save_status(outer, status, warnings=None):
 	except Exception:
 		pass
 	return
+
+
+def _single_line(text, limit=120):
+	value = re.sub(r'\s+', ' ', str(text or '')).strip()
+	if len(value) > limit:
+		value = value[:limit - 3] + '...'
+	return value
+
+
+def _add_validation_issue(issues, category, owner, where, detail):
+	op_path = ''
+	try:
+		op_path = owner.path if owner is not None and hasattr(owner, 'path') else str(owner or '')
+	except Exception:
+		op_path = str(owner or '')
+	issues.append({
+		'problem': _single_line(category, 80),
+		'op': _single_line(op_path, 160),
+		'where': _single_line(where, 120),
+		'reference': _single_line(detail, 160),
+	})
+	return
+
+
+def _validation_issue_key(issue):
+	return (
+		issue.get('problem', ''),
+		issue.get('op', ''),
+		issue.get('where', ''),
+		issue.get('reference', ''),
+	)
+
+
+def _dedupe_validation_issues(issues):
+	result = []
+	seen = set()
+	for issue in issues:
+		key = _validation_issue_key(issue)
+		if key in seen:
+			continue
+		seen.add(key)
+		result.append(issue)
+	return result
+
+
+def _write_engine_validation(outer, issues):
+	table = _op(outer, 'ENGINE_VALIDATION')
+	if table is None and not issues:
+		return None
+	if table is None:
+		table = outer.create(tableDAT, 'ENGINE_VALIDATION')
+	_set_node_layout(table)
+	table.viewer = True
+	table.clear()
+	table.appendRow(ENGINE_VALIDATION_HEADERS)
+	for issue in sorted(issues, key=_validation_issue_key):
+		table.appendRow([issue.get(key, '') for key in ENGINE_VALIDATION_HEADERS])
+	return table
+
+
+def _validation_summary(issues, warnings):
+	counts = {}
+	for issue in issues:
+		category = issue.get('problem', '')
+		counts[category] = counts.get(category, 0) + 1
+	label_by_category = {
+		'Escapes source': 'escape source',
+		'ENGINE contract': 'ENGINE_IN/OUT',
+		'Output lane': 'output lane',
+	}
+	parts = []
+	for category in ['Escapes source', 'ENGINE contract', 'Output lane']:
+		count = counts.get(category, 0)
+		if count:
+			parts.append('{} {}'.format(count, label_by_category.get(category, category)))
+	for category in sorted(counts.keys()):
+		if category not in label_by_category:
+			parts.append('{} {}'.format(counts[category], category))
+	summary = 'Validation failed: {} issue(s)'.format(len(issues))
+	if parts:
+		summary += ' - {}'.format(', '.join(parts))
+	if warnings:
+		summary += ', {} warning(s)'.format(len(warnings))
+	summary += '. See ENGINE_VALIDATION.'
+	return summary
 
 
 def _is_inside_source(source, target):
@@ -842,27 +1174,40 @@ def _path_escapes_source(source, owner, path_text):
 	return climb > base_depth
 
 
-def _scan_ref_text(source, owner, label, text, errors):
+def _allowed_parent_dat_ref(owner, path_text, allowed_parent_dat_refs):
+	if not allowed_parent_dat_refs:
+		return False
+	text = path_text.strip()
+	for owner_path, allowed_path in allowed_parent_dat_refs:
+		try:
+			if owner.path == owner_path and text == allowed_path:
+				return True
+		except Exception:
+			pass
+	return False
+
+
+def _scan_ref_text(source, owner, label, text, issues, allowed_parent_dat_refs=None):
 	if not text:
 		return
-	if _path_escapes_source(source, owner, text):
-		errors.append('{} references a path above the engine source: {}'.format(label, text.strip()[:80]))
+	if not _allowed_parent_dat_ref(owner, text, allowed_parent_dat_refs) and _path_escapes_source(source, owner, text):
+		_add_validation_issue(issues, 'Escapes source', owner, label, text)
 	for match in ENGINE_REF_QUOTED_PATH_RE.finditer(text):
-		if _path_escapes_source(source, owner, match.group(1)):
-			errors.append('{} references a path above the engine source: {}'.format(label, match.group(1)[:80]))
+		if not _allowed_parent_dat_ref(owner, match.group(1), allowed_parent_dat_refs) and _path_escapes_source(source, owner, match.group(1)):
+			_add_validation_issue(issues, 'Escapes source', owner, label, match.group(1))
 	owner_depth = _depth_below_source(source, owner)
 	for match in ENGINE_REF_PARENT_CALL_RE.finditer(text):
 		levels = int(match.group(1) or 1)
 		if owner_depth >= 0 and levels > owner_depth:
-			errors.append('{} climbs above the engine source: parent({})'.format(label, levels))
+			_add_validation_issue(issues, 'Escapes source', owner, label, 'parent({})'.format(levels))
 	for match in ENGINE_REF_PARENT_SHORTCUT_RE.finditer(text):
 		shortcut = match.group(1)
 		if _shortcut_escapes(source, owner, shortcut):
-			errors.append('{} uses parent.{} which resolves outside the engine source'.format(label, shortcut))
+			_add_validation_issue(issues, 'Escapes source', owner, label, 'parent.{}'.format(shortcut))
 	return
 
 
-def _scan_par_refs(source, owner, par, errors):
+def _scan_par_refs(source, owner, par, issues, allowed_parent_dat_refs=None):
 	label = '{}:{}'.format(owner.path, par.name)
 	try:
 		mode = par.mode
@@ -873,14 +1218,14 @@ def _scan_par_refs(source, owner, par, errors):
 			expr = par.expr or ''
 		except Exception:
 			expr = ''
-		_scan_ref_text(source, owner, label, expr, errors)
+		_scan_ref_text(source, owner, label, expr, issues, allowed_parent_dat_refs)
 		return
 	if mode == ParMode.BIND:
 		try:
 			bind_expr = par.bindExpr or ''
 		except Exception:
 			bind_expr = ''
-		_scan_ref_text(source, owner, label, bind_expr, errors)
+		_scan_ref_text(source, owner, label, bind_expr, issues, allowed_parent_dat_refs)
 		return
 	if mode == ParMode.EXPORT:
 		export_path = ''
@@ -889,7 +1234,7 @@ def _scan_par_refs(source, owner, par, errors):
 		except Exception:
 			export_path = ''
 		if export_path and not (export_path == source.path or export_path.startswith(source.path + '/') or _is_system_path(export_path)):
-			errors.append('{} is exported from {} outside the engine source'.format(label, export_path))
+			_add_validation_issue(issues, 'Escapes source', owner, label, export_path)
 		return
 	try:
 		raw = str(par.val)
@@ -916,23 +1261,40 @@ def _scan_par_refs(source, owner, par, errors):
 			resolved = None
 		if resolved is not None and hasattr(resolved, 'path'):
 			if not _is_inside_source(source, resolved) and not _is_system_path(resolved.path):
-				errors.append('{} references {} outside the engine source'.format(label, resolved.path))
+				if _allowed_parent_dat_ref(owner, raw, allowed_parent_dat_refs):
+					return
+				_add_validation_issue(issues, 'Escapes source', owner, label, resolved.path)
 			return
-	_scan_ref_text(source, owner, label, raw, errors)
+	_scan_ref_text(source, owner, label, raw, issues, allowed_parent_dat_refs)
 	return
 
 
-def _scan_dat_contents(source, dat, errors):
+def _is_reference_table_cell(value):
+	text = str(value or '').strip()
+	if not text:
+		return False
+	if len(text) > 120:
+		return False
+	if re.search(r'\s', text):
+		return False
+	for marker in ['//', '/*', ';', '(']:
+		if marker in text:
+			return False
+	return text.startswith('/') or text.startswith('../') or text.startswith('parent.')
+
+
+def _scan_dat_contents(source, dat, issues, allowed_parent_dat_refs=None):
+	if dat.OPType != 'tableDAT':
+		return
 	try:
 		for row in range(dat.numRows):
 			for col in range(dat.numCols):
+				value = dat[row, col].val
+				if not _is_reference_table_cell(value):
+					continue
 				label = '{}[{},{}]'.format(dat.path, row, col)
-				_scan_ref_text(source, dat, label, dat[row, col].val, errors)
+				_scan_ref_text(source, dat, label, value, issues, allowed_parent_dat_refs)
 		return
-	except Exception:
-		pass
-	try:
-		_scan_ref_text(source, dat, dat.path, dat.text, errors)
 	except Exception:
 		pass
 	return
@@ -969,104 +1331,174 @@ def _is_system_clone_descendant(opObj):
 	return False
 
 
-def _validate_engine_io(outer, source, rows):
-	errors = []
+def _validate_engine_io(outer, source, in_rows, out_rows):
+	issues = []
 	warnings = []
-	headers = _table_headers(_op(outer, 'ENGINE_IO'))
-	if not rows:
-		errors.append('ENGINE_IO is empty')
-	for key in ENGINE_IO_HEADERS:
-		if key not in headers:
-			errors.append('ENGINE_IO missing column {}'.format(key))
-	seenNames = set()
-	for row in rows:
+	in_table = _op(outer, 'ENGINE_IN')
+	out_table = _op(outer, 'ENGINE_OUT')
+	in_headers = _table_headers(in_table)
+	out_headers = _table_headers(out_table)
+	if not in_rows and not out_rows:
+		_add_validation_issue(issues, 'ENGINE contract', outer, 'ENGINE_IN/ENGINE_OUT', 'contract tables are empty')
+	if in_table is None:
+		_add_validation_issue(issues, 'ENGINE contract', outer, 'ENGINE_IN', 'missing table')
+	else:
+		for key in ENGINE_IN_HEADERS:
+			if key not in in_headers:
+				_add_validation_issue(issues, 'ENGINE contract', in_table, 'headers', 'missing column {}'.format(key))
+	if out_table is None:
+		_add_validation_issue(issues, 'ENGINE contract', outer, 'ENGINE_OUT', 'missing table')
+	else:
+		for key in ENGINE_OUT_HEADERS:
+			if key not in out_headers:
+				_add_validation_issue(issues, 'ENGINE contract', out_table, 'headers', 'missing column {}'.format(key))
+	seen_inputs = set()
+	allowed_parent_dat_refs = []
+	for row in in_rows:
 		name = row.get('name', '')
+		transmitter = row.get('transmitter', '')
+		receiver = row.get('receiver', '')
 		kind = row.get('kind', '').lower()
-		direction = row.get('dir', '').lower()
-		localName = row.get('local_op', '')
-		sourceName = row.get('source_op', '')
-		local = source.op(localName) if localName else None
-		tx = outer.op('tx_{}'.format(name)) if direction == 'in' and name else None
+		local = source.op(receiver) if receiver else None
+		tx = outer.op(transmitter) if transmitter else None
 		txInput = None
 		try:
 			if tx is not None and len(tx.inputs) > 0:
 				txInput = tx.inputs[0]
 		except Exception:
 			txInput = None
-		if name in seenNames:
-			errors.append('{} is duplicated in ENGINE_IO'.format(name))
-		seenNames.add(name)
-		if not ENGINE_IO_NAME_RE.match(name):
-			errors.append('{} has invalid name; use letters, numbers, underscore'.format(name))
-		if kind not in ENGINE_IO_KINDS:
-			errors.append('{} has unsupported kind {}; supported: {}'.format(name, kind, ', '.join(ENGINE_IO_KINDS)))
-		if direction not in ENGINE_IO_DIRECTIONS:
-			errors.append('{} has invalid dir {}'.format(name, direction))
+		if name in seen_inputs:
+			_add_validation_issue(issues, 'ENGINE contract', in_table or outer, name, 'duplicated input name')
+		seen_inputs.add(name)
+		if not ENGINE_NAME_RE.match(name):
+			_add_validation_issue(issues, 'ENGINE contract', in_table or outer, name, 'invalid name; use letters, numbers, underscore')
+		if not transmitter:
+			_add_validation_issue(issues, 'ENGINE contract', in_table or outer, name, 'missing transmitter')
+		if not receiver:
+			_add_validation_issue(issues, 'ENGINE contract', in_table or outer, name, 'missing receiver')
+		if kind not in ENGINE_KINDS:
+			_add_validation_issue(issues, 'ENGINE contract', in_table or outer, name, 'unsupported kind {}; supported: {}'.format(kind, ', '.join(ENGINE_KINDS)))
 		if local is None:
-			errors.append('{} missing local_op {}'.format(name, localName))
+			_add_validation_issue(issues, 'ENGINE contract', in_table or outer, name, 'missing inner op {}'.format(receiver))
 		else:
 			family = _kind_to_family(kind)
 			if family and str(local.family) != family:
-				errors.append('{} local_op {} is {}, expected {}'.format(name, localName, local.family, family))
-		if direction == 'in' and _required(row.get('required', '')):
+				_add_validation_issue(issues, 'ENGINE contract', local, name, 'inner op {} is {}, expected {}'.format(receiver, local.family, family))
+			if kind == 'dat':
+				expected_path = '../{}'.format(transmitter)
+				allowed_parent_dat_refs.append((local.path, expected_path))
+				if local.OPType != 'selectDAT':
+					_add_validation_issue(issues, 'ENGINE contract', local, name, 'inner op {} must be selectDAT targeting {}'.format(receiver, expected_path))
+				else:
+					actual_path = ''
+					try:
+						actual_path = str(local.par.dat.val).strip() if len(local.pars('dat')) > 0 else ''
+					except Exception:
+						actual_path = ''
+					if actual_path != expected_path:
+						_add_validation_issue(issues, 'ENGINE contract', local, name, 'inner op {} targets {}, expected {}'.format(receiver, actual_path or '<empty>', expected_path))
+		if _required(row.get('required', '')):
 			if txInput is None:
-				if not sourceName:
-					errors.append('{} required input has no source_op or tx_{} input'.format(name, name))
-				elif outer.op(sourceName) is None:
-					errors.append('{} missing source_op {}'.format(name, sourceName))
+				_add_validation_issue(issues, 'ENGINE contract', in_table or outer, name, 'required input has nothing wired into {}'.format(transmitter))
 			else:
 				family = _kind_to_family(kind)
 				if family and str(txInput.family) != family:
-					errors.append('{} tx_{} input is {}, expected {}'.format(name, name, txInput.family, family))
-		if direction == 'out' and sourceName:
-			warnings.append('{} is output; source_op is ignored'.format(name))
-	# TOP output lanes participate in content routing, so their lane names must
-	# match PresetsRoutingTable outputs; everything else is free naming
+					_add_validation_issue(issues, 'ENGINE contract', txInput, name, '{} input is {}, expected {}'.format(transmitter, txInput.family, family))
+	seen_outputs = set()
 	routing_names = _routing_output_names(outer.parent())
-	top_out_rows = [row for row in rows if row.get('dir', '').lower() == 'out' and row.get('kind', '').lower() == 'top']
+	top_out_rows = []
+	for row in out_rows:
+		route = row.get('route', '')
+		source_node = row.get('source_node', '')
+		kind = row.get('kind', '').lower()
+		local = source.op(source_node) if source_node else None
+		if route in seen_outputs:
+			_add_validation_issue(issues, 'ENGINE contract', out_table or outer, route, 'duplicated output route')
+		seen_outputs.add(route)
+		if not ENGINE_NAME_RE.match(route):
+			_add_validation_issue(issues, 'ENGINE contract', out_table or outer, route, 'invalid route; use letters, numbers, underscore')
+		if not source_node:
+			_add_validation_issue(issues, 'ENGINE contract', out_table or outer, route, 'missing source_node')
+		if kind not in ENGINE_KINDS:
+			_add_validation_issue(issues, 'ENGINE contract', out_table or outer, route, 'unsupported kind {}; supported: {}'.format(kind, ', '.join(ENGINE_KINDS)))
+		if local is None:
+			_add_validation_issue(issues, 'ENGINE contract', out_table or outer, route, 'missing source_node op {}'.format(source_node))
+		else:
+			family = _kind_to_family(kind)
+			if family and str(local.family) != family:
+				_add_validation_issue(issues, 'ENGINE contract', local, route, 'source_node {} is {}, expected {}'.format(source_node, local.family, family))
+		if kind == 'top':
+			top_out_rows.append(row)
+	# TOP output lanes participate in content routing, so their lane names must
+	# match PresetsRoutingTable outputs; everything else is free naming.
 	if routing_names:
 		for row in top_out_rows:
-			name = row.get('name', '')
-			if name and name not in routing_names:
-				errors.append('{} is a TOP output lane; lane names must match PresetsRoutingTable outputs ({})'.format(name, ', '.join(routing_names)))
-			elif name and _op(outer, name) is None:
-				warnings.append('{}: preset has no {} op, engine output will not reach the composite'.format(name, name))
+			route = row.get('route', '')
+			if route and route not in routing_names:
+				_add_validation_issue(issues, 'Output lane', out_table or outer, route, 'TOP output route must match PresetsRoutingTable outputs ({})'.format(', '.join(routing_names)))
+			elif route and _op(outer, route) is None:
+				warnings.append('{}: preset has no {} op, engine output will not reach the composite'.format(route, route))
 	if not top_out_rows:
 		warnings.append('no TOP output lane declared; engine renders nothing visible')
 	for child in [source] + source.findChildren():
 		if _is_annotation_helper(child) or _is_system_clone_descendant(child):
 			continue
 		for par in child.pars():
-			_scan_par_refs(source, child, par, errors)
+			_scan_par_refs(source, child, par, issues, allowed_parent_dat_refs)
 		try:
-			if str(child.family) == 'DAT' and child.OPType in ['textDAT', 'tableDAT'] and len(child.inputs) == 0:
-				_scan_dat_contents(source, child, errors)
+			if str(child.family) == 'DAT' and child.OPType == 'tableDAT' and len(child.inputs) == 0:
+				_scan_dat_contents(source, child, issues, allowed_parent_dat_refs)
 		except Exception:
 			pass
-	errors = list(dict.fromkeys(errors))
+	issues = _dedupe_validation_issues(issues)
 	try:
 		source.store('engine_io_warnings', warnings)
 	except Exception:
 		pass
-	if errors:
-		raise Exception('ENGINE_IO validation failed: {}'.format('; '.join(errors)))
+	if issues:
+		_write_engine_validation(outer, issues)
+		summary = _validation_summary(issues, warnings)
+		_set_save_status(outer, summary, warnings)
+		try:
+			ui.status = summary
+		except Exception:
+			pass
+		raise Exception(summary)
+	_write_engine_validation(outer, [])
 	return warnings
 
 
-def _write_contract(source, rows):
-	contract = source.op('ENGINE_CONTRACT')
+def _write_contract_table(source, name, headers, rows, node_y):
+	table = source.op(name)
 	created = False
-	if contract is None:
-		contract = source.create(tableDAT, 'ENGINE_CONTRACT')
+	if table is None:
+		table = source.create(tableDAT, name)
 		created = True
-	contract.nodeX = -350
-	contract.nodeY = 450
-	contract.viewer = True
-	contract.clear()
-	contract.appendRow(ENGINE_CONTRACT_HEADERS)
+		table.nodeX = -350
+		table.nodeY = node_y
+		table.viewer = True
+	table.clear()
+	table.appendRow(headers)
 	for row in rows:
-		contract.appendRow([row.get(key, '') for key in ENGINE_CONTRACT_HEADERS])
-	return contract, created
+		table.appendRow([row.get(key, '') for key in headers])
+	return table, created
+
+
+def _write_contract(source, in_rows, out_rows):
+	stale = source.op('ENGINE_CONTRACT')
+	if stale is not None:
+		try:
+			stale.destroy()
+		except Exception:
+			pass
+	created = []
+	table, was_created = _write_contract_table(source, 'ENGINE_IN', ENGINE_IN_HEADERS, in_rows, 450)
+	if was_created:
+		created.append(table)
+	table, was_created = _write_contract_table(source, 'ENGINE_OUT', ENGINE_OUT_HEADERS, out_rows, 375)
+	if was_created:
+		created.append(table)
+	return created
 
 
 def _park_input_receivers_for_save(source, rows):
@@ -1074,10 +1506,8 @@ def _park_input_receivers_for_save(source, rows):
 	if source is None:
 		return states
 	for row in rows:
-		if row.get('dir', '').lower() != 'in':
-			continue
-		local_op = row.get('local_op', '')
-		receiver = source.op(local_op) if local_op else None
+		receiver_name = row.get('receiver', '')
+		receiver = source.op(receiver_name) if receiver_name else None
 		if receiver is None or len(receiver.pars('active')) == 0:
 			continue
 		try:
@@ -1125,6 +1555,10 @@ def SetupEngineRoom(content, slot_count=None):
 	_ensure_str(room, 'EngineRoom', 'Engineionamespace', 'EngineIo', 'Engine IO Namespace')
 	_set_read_only(_ensure_str(room, 'EngineRoom', 'Status', 'idle', 'Status'), True)
 	_ensure_slotcount_exec(room)
+	_populate_setup_targets(room)
+	_ensure_pulse(room, 'Setup', 'Setuprefresh', 'Refresh Targets')
+	_ensure_pulse(room, 'Setup', 'Setuppreset', 'Set Up Selected Preset')
+	_ensure_setup_exec(room)
 
 	classDat = _ensure_engine_room_class_dat(room)
 	room.par.ext0object = 'me.op("./EngineRoomClass").module.EngineRoomClass(me)'
@@ -1180,45 +1614,19 @@ def _default_tox_path(outer):
 	return '{}/{}.tox'.format(TOX_DIR, outer.name)
 
 
-def _ensure_control_source_select(outer):
-	src_params = _op(outer, 'src_Params')
-	if src_params is None:
-		src_params = outer.create(selectCHOP, 'src_Params')
-	src_params.nodeX = -850
-	src_params.nodeY = 825
-	src_params.viewer = True
-	if len(src_params.pars('chops')) > 0:
-		src_params.par.chops = ''
-	return src_params
-
-
 def _ensure_timeline_source(outer):
 	src = _op(outer, 'src_Timeline')
 	if src is None:
 		src = outer.create(scriptCHOP, 'src_Timeline')
-	src.nodeX = -850
-	src.nodeY = -50
+	_set_node_layout(src)
 	src.viewer = True
 	callbacks = _ensure_engine_timeline_class_dat(outer)
+	_set_node_layout(_op(outer, 'src_Timeline_callbacks'))
 	if len(src.pars('callbacks')) > 0:
 		src.par.callbacks = callbacks
 	if len(src.pars('timeslice')) > 0:
 		src.par.timeslice = False
 	return src
-
-
-def _ensure_control_receiver(source):
-	rx = _op(source, 'rx_control')
-	if rx is None:
-		rx = source.create(sharedmeminCHOP, 'rx_control')
-	rx.nodeX = -625
-	rx.nodeY = 300
-	rx.viewer = True
-	if len(rx.pars('memtype')) > 0:
-		rx.par.memtype = 'local'
-	if len(rx.pars('active')) > 0:
-		rx.par.active = True
-	return rx
 
 
 def _ensure_timeline_source_callbacks(source):
@@ -1304,6 +1712,7 @@ def _ensure_timeline_profile(outer):
 	source = _op(outer, outer.name)
 	if source is None:
 		return False
+	MigrateEngineIOTables(outer, destroy_legacy=True)
 	_ensure_timeline_io_rows(outer)
 	_ensure_timeline_source(outer)
 	_ensure_timeline_receiver(source)
@@ -1311,52 +1720,79 @@ def _ensure_timeline_profile(outer):
 	return True
 
 
-def _set_player_engine_io(outer, main_output=None):
-	table = _ensure_engine_io(outer)
-	main_output = main_output or _source_main_top_name(outer)
-	lane = _default_routing_output_name(outer.parent()) or 'main'
-	table.clear()
-	table.appendRow(ENGINE_IO_HEADERS)
-	table.appendRow([lane, 'top', 'out', '1', main_output, ''])
-	table.appendRow(['timeline', 'chop', 'in', '0', 'rx_timeline', 'src_Timeline'])
-	table.appendRow(['control', 'chop', 'in', '1', 'rx_control', 'src_Params'])
-	table.appendRow(['status', 'chop', 'out', '0', 'out_Status', ''])
-	return table
+def _configured_preset(outer):
+	if isinstance(outer, str):
+		outer = op(outer)
+	if outer is None:
+		raise Exception('No preset specified')
+	if len(outer.pars('Enginecapable')) == 0:
+		raise Exception('{} is not set up for EngineRoom; run SetupPreset first'.format(outer.path))
+	if _op(outer, outer.name) is None:
+		raise Exception('{} has no same-name source'.format(outer.path))
+	return outer
 
 
-def _ensure_player_settings(outer):
-	_upsert_engine_settings_row(outer, ['file', 'File', 'File', 'file', '1'])
-	_delete_engine_settings_rows(outer, ['speed', 'Speed', 'playerspeed', 'PlayerSpeed'])
-	return _ensure_engine_settings(outer)
-
-
-def _ensure_player_speed_control(source):
-	if source is None or len(source.pars('Speed')) == 0:
-		return False
-	expr = "max(0.001, float(me.op('rx_control')['PlayerSpeed'])) if me.op('rx_control') is not None and me.op('rx_control').numChans > 0 and me.op('rx_control')['PlayerSpeed'] is not None else 1"
-	_set_expr(source.par.Speed, expr)
-	_set_read_only(source.par.Speed, True)
-	return True
-
-
-def _ensure_player_movie_index(source):
-	if source is None:
-		return False
-	movie = _op(source, 'moviefilein1')
-	if movie is None or len(movie.pars('index')) == 0:
-		return False
-	baseExpr = "max(0, ((float(op('TIMELINE')['frame']) if op('TIMELINE') is not None and op('TIMELINE')['frame'] is not None else op('AnimationTimeControl').par.Start.eval()) - op('AnimationTimeControl').par.Start.eval()) * max(0.001, parent().par.Speed.eval()))"
-	frameCount = 0
+def AddTimelineProfile(outer):
+	outer = _configured_preset(outer)
+	if not _ensure_timeline_profile(outer):
+		raise Exception('{} timeline profile setup failed'.format(outer.path))
+	# timeline is the one input whose source is builder-generated (src_Timeline),
+	# so the builder wires it into the transmitter explicitly. EnsureOps creates
+	# tx_timeline/rx_timeline; then src_Timeline -> tx_timeline. (Generic typed
+	# inputs leave tx empty for the user to wire.)
 	try:
-		frameCount = int(getattr(movie, 'trueNumImages', 0) or getattr(movie, 'numImages', 0) or 0)
+		if hasattr(outer.ext, 'EngineIoClass'):
+			outer.ext.EngineIoClass.EnsureOps()
 	except Exception:
-		frameCount = 0
-	if frameCount > 1:
-		expr = "({}) % {}".format(baseExpr, frameCount)
-	else:
-		expr = baseExpr
-	_set_expr(movie.par.index, expr)
-	return True
+		pass
+	src = _op(outer, 'src_Timeline')
+	tx = _op(outer, 'tx_timeline')
+	if src is not None and tx is not None:
+		_connect(src, tx, 0)
+	_refresh_preset_io_route(outer)
+	return outer
+
+
+INPUT_KINDS = ('chop', 'top', 'dat')
+
+
+def AddInput(outer, kind):
+	# Generic typed input: a line into the preset of TD type chop/top/dat.
+	# EngineIoClass.EnsureOps() is the single creator — it builds tx_<kind>
+	# (outer transmitter) + rx_<kind> (inner receiver) for every ENGINE_IN
+	# row, for all three families. No per-type code here, no semantic names.
+	outer = _configured_preset(outer)
+	kind = str(kind).strip().lower()
+	if kind not in INPUT_KINDS:
+		raise Exception('Unknown input kind {}; expected one of {}'.format(kind, ', '.join(INPUT_KINDS)))
+	MigrateEngineIOTables(outer, destroy_legacy=True)
+	_upsert_engine_in_row(outer, [kind, 'tx_{}'.format(kind), 'rx_{}'.format(kind), kind, '0'])
+	try:
+		if hasattr(outer.ext, 'EngineIoClass'):
+			outer.ext.EngineIoClass.EnsureOps()
+	except Exception:
+		pass
+	_refresh_preset_io_route(outer)
+	return outer
+
+
+def AddOutputLane(outer, routing_name=None):
+	outer = _configured_preset(outer)
+	routing_name = routing_name or (outer.par.Outputlane.eval() if len(outer.pars('Outputlane')) > 0 else '')
+	if not routing_name or routing_name == SETUP_NO_TARGET:
+		raise Exception('No output lane selected')
+	if routing_name not in _routing_output_names(outer.parent()):
+		raise Exception('{} is not in PresetsRoutingTable'.format(routing_name))
+	if _op(outer, routing_name) is None:
+		raise Exception('{} has no outer output {}'.format(outer.path, routing_name))
+	MigrateEngineIOTables(outer, destroy_legacy=True)
+	source_node = _source_top_for_route(outer, routing_name)
+	if not source_node:
+		raise Exception('{} has no source TOP output for {}'.format(outer.path, routing_name))
+	_upsert_engine_out_row(outer, [routing_name, source_node, 'top', '1'])
+	_ensure_output_gate(outer, routing_name)
+	_refresh_preset_io_route(outer)
+	return outer
 
 
 def _freeze_root_panel_size(source):
@@ -1412,6 +1848,35 @@ def _default_routing_output_name(content):
 	return names[0] if names else ''
 
 
+def _populate_output_lane_menu(outer):
+	if isinstance(outer, str):
+		outer = op(outer)
+	if outer is None:
+		return []
+	output_names = _routing_output_names(outer.parent())
+	if output_names:
+		names = output_names
+		labels = output_names
+		default_name = output_names[0]
+	else:
+		names = [SETUP_NO_TARGET]
+		labels = ['(no output lanes)']
+		default_name = SETUP_NO_TARGET
+	if len(outer.pars('Outputlane')) > 0:
+		par = outer.par.Outputlane
+		try:
+			current = par.eval()
+		except Exception:
+			current = None
+		par.menuNames = names
+		par.menuLabels = labels
+		selected = current if current in names else default_name
+		par.menuIndex = names.index(selected) if selected in names else 0
+	else:
+		_ensure_menu(outer, 'EngineRoom', 'Outputlane', names, labels, default_name, 'Output Lane')
+	return output_names
+
+
 def _selector_name(output_name):
 	return '{}_SELECT'.format(output_name)
 
@@ -1445,17 +1910,17 @@ def _top_from_source(outer, source, output_name):
 		pass
 	names = []
 	try:
-		rows = ReadEngineIO(outer)
+		rows = ReadEngineOut(outer)
 	except Exception:
 		rows = []
-	top_out_rows = [row for row in rows if row.get('dir', '').lower() == 'out' and row.get('kind', '').lower() == 'top']
+	top_out_rows = [row for row in rows if row.get('kind', '').lower() == 'top']
 	for row in top_out_rows:
-		if row.get('name', '') == output_name or row.get('local_op', '') == output_name:
-			name = row.get('local_op', '')
+		name = row.get('source_node', '')
+		if row.get('route', '') == output_name or name == output_name:
 			if name and name not in names:
 				names.append(name)
 	if len(top_out_rows) == 1 and output_name == _default_routing_output_name(outer.parent()):
-		name = top_out_rows[0].get('local_op', '')
+		name = top_out_rows[0].get('source_node', '')
 		if name and name not in names:
 			names.append(name)
 	if output_name and output_name not in names:
@@ -1497,10 +1962,10 @@ def _ensure_output_gate(outer, output_name):
 				selector = legacy
 	if selector is None:
 		selector = outer.create(selectTOP, selector_name)
-		# position only freshly created selectors; existing layout is the
-		# user's and the builder must not rearrange it
-		selector.nodeX = target.nodeX - 250
-		selector.nodeY = target.nodeY - 125
+	# Output selectors are managed EngineRoom scaffold nodes; keep their
+	# placement canonical around the user's output lane.
+	selector.nodeX = target.nodeX - 250
+	selector.nodeY = target.nodeY - 125
 	selector.viewer = True
 
 	current_input = target.inputs[0] if len(target.inputs) > 0 else _op(outer, outer.name)
@@ -1532,25 +1997,76 @@ def _ensure_output_gate(outer, output_name):
 
 
 def _install_preset_pars(outer, tox_path):
-	_ensure_toggle(outer, 'EngineRoom', 'Enginecapable', True, 'Engine Capable')
 	_ensure_menu(outer, 'EngineRoom', 'Rendermode',
 		['native', 'engine_room'], ['Native', 'Engine Room'], 'native', 'Render Mode')
 	_destroy_custom_par(outer, 'Playbackprofile')
-	# the output contract lives in ENGINE_IO; a separate Mainoutput par
+	# the output contract lives in ENGINE_OUT; a separate Mainoutput par
 	# duplicated it with conflicting semantics and is retired
 	_destroy_custom_par(outer, 'Mainoutput')
-	_ensure_file(outer, 'EngineRoom', 'Enginetoxpath', tox_path, 'Engine Tox Path')
+	_set_start_section(_ensure_file(outer, 'EngineRoom', 'Enginetoxpath', tox_path, 'Engine Tox Path'), True)
 	_ensure_str(outer, 'EngineRoom', 'Enginesubcomp', '', 'Engine SubCOMP')
-	_ensure_pulse(outer, 'EngineRoom', 'Saveenginetox', 'Save Engine Tox')
-	_set_read_only(_ensure_str(outer, 'EngineRoom', 'Enginestate', 'native', 'Engine State'), True)
+	_set_start_section(_ensure_pulse(outer, 'EngineRoom', 'Saveenginetox', 'Save Engine Tox'), True)
+	_set_start_section(_set_read_only(_ensure_str(outer, 'EngineRoom', 'Enginestate', 'native', 'Engine State'), True), True)
 	_set_read_only(_ensure_str(outer, 'EngineRoom', 'Engineslot', '', 'Engine Slot'), True)
-	_set_read_only(_ensure_str(outer, 'EngineRoom', 'Enginesavestatus', '', 'Engine Save Status'), True)
+	_set_start_section(_set_read_only(_ensure_str(outer, 'EngineRoom', 'Enginesavestatus', '', 'Engine Save Status'), True), True)
 	_set_read_only(_ensure_str(outer, 'EngineRoom', 'Engineiowarnings', '', 'Engine IO Warnings'), True)
 	_set_read_only(_ensure_toggle(outer, 'EngineWindow', 'Hasenginewindow', False, 'Has Engine Window'), True)
 	_set_read_only(_ensure_str(outer, 'EngineWindow', 'Enginewindowtarget', '', 'Engine Window Target'), True)
 	_set_read_only(_ensure_str(outer, 'EngineWindow', 'Enginewindowtitle', '', 'Engine Window Title'), True)
 	_set_read_only(_ensure_int(outer, 'EngineWindow', 'Enginewindoww', 0, 'Engine Window W'), True)
 	_set_read_only(_ensure_int(outer, 'EngineWindow', 'Enginewindowh', 0, 'Engine Window H'), True)
+	return
+
+
+def _sort_engine_room_page(outer):
+	page = None
+	for custom_page in outer.customPages:
+		if custom_page.name == 'EngineRoom':
+			page = custom_page
+			break
+	if page is None:
+		return
+	page_par_names = set([par.name for par in page.pars])
+	order = [
+		'Rendermode',
+		'Enginetoxpath',
+		'Enginesubcomp',
+		'Saveenginetox',
+		'Enginestate',
+		'Engineslot',
+		'Enginesavestatus',
+		'Engineiowarnings',
+		'Outputlane',
+		'Addoutputlane',
+		'Addtimelineio',
+		'Adddatinput',
+		'Addchopinput',
+		'Addtopinput',
+		'Createpresetui',
+		'Enginecapable',
+	]
+	names = [name for name in order if name in page_par_names]
+	if not names:
+		return
+	try:
+		page.sort(*names)
+	except Exception:
+		pass
+	return
+
+
+def _ensure_preset_capability_pars(outer):
+	_populate_output_lane_menu(outer)
+	_set_start_section(outer.par.Outputlane if len(outer.pars('Outputlane')) > 0 else None, True)
+	_ensure_pulse(outer, 'EngineRoom', 'Addoutputlane', 'Add Output Lane')
+	_set_start_section(_ensure_pulse(outer, 'EngineRoom', 'Addtimelineio', 'Add Timeline IO'), True)
+	_set_start_section(_ensure_pulse(outer, 'EngineRoom', 'Adddatinput', 'Add DAT input'), True)
+	_ensure_pulse(outer, 'EngineRoom', 'Addchopinput', 'Add CHOP input')
+	_ensure_pulse(outer, 'EngineRoom', 'Addtopinput', 'Add TOP input')
+	_set_start_section(_ensure_pulse(outer, 'EngineRoom', 'Createpresetui', 'Create Preset UI'), True)
+	_set_start_section(_set_read_only(_ensure_toggle(outer, 'EngineRoom', 'Enginecapable', True, 'Allow Engine Room'), True), True)
+	_destroy_custom_par(outer, 'Addcontrolinput')
+	_sort_engine_room_page(outer)
 	return
 
 
@@ -1571,8 +2087,7 @@ def _ensure_gate(outer):
 	black = _op(outer, 'ENGINE_ROOM_BLACK')
 	if black is None:
 		black = outer.create(constantTOP, 'ENGINE_ROOM_BLACK')
-	black.nodeX = -850
-	black.nodeY = 100
+	_set_node_layout(black)
 	black.viewer = True
 	black.par.outputresolution = 'custom'
 	_set_expr(black.par.resolutionw, 'parent.vcont.par.Resolutionw')
@@ -1598,30 +2113,55 @@ def _ensure_preset_pulse_exec(outer):
 	pex = _op(outer, 'EngineRoomPulseExec')
 	if pex is None:
 		pex = outer.create(parameterexecuteDAT, 'EngineRoomPulseExec')
-	pex.nodeX = -850
-	pex.nodeY = 325
+	_set_node_layout(pex)
 	pex.viewer = True
 	pex.par.op = '..'
-	pex.par.pars = 'Saveenginetox'
+	pex.par.pars = 'Saveenginetox Addtimelineio Addchopinput Addtopinput Adddatinput Addoutputlane Createpresetui'
 	pex.par.onpulse = True
 	pex.par.valuechange = False
 	pex.par.valueschanged = False
 	pex.par.custom = True
 	pex.par.builtin = False
 	pex.text = """def onPulse(par):
-\tif par.name == 'Saveenginetox':
-\t\tpreset = parent()
-\t\tbuilderOp = preset.parent().op('EngineRoomBuilder')
-\t\tif builderOp is None:
-\t\t\traise Exception('EngineRoomBuilder is missing next to presets')
-\t\ttry:
+\tpreset = parent()
+\tbuilderOp = preset.parent().op('EngineRoomBuilder')
+\tif builderOp is None:
+\t\traise Exception('EngineRoomBuilder is missing next to presets')
+\ttry:
+\t\tif par.name == 'Saveenginetox':
 \t\t\ttox_path = builderOp.module.SaveEngineTox(preset)
 \t\t\tui.status = 'Saved engine-room tox: {}'.format(tox_path)
-\t\texcept Exception as e:
+\t\telif par.name == 'Addtimelineio':
+\t\t\tbuilderOp.module.AddTimelineProfile(preset)
+\t\t\tui.status = 'EngineRoom timeline IO added: {}'.format(preset.path)
+\t\telif par.name == 'Addchopinput':
+\t\t\tbuilderOp.module.AddInput(preset, 'chop')
+\t\t\tui.status = 'EngineRoom CHOP input added: {}'.format(preset.path)
+\t\telif par.name == 'Addtopinput':
+\t\t\tbuilderOp.module.AddInput(preset, 'top')
+\t\t\tui.status = 'EngineRoom TOP input added: {}'.format(preset.path)
+\t\telif par.name == 'Adddatinput':
+\t\t\tbuilderOp.module.AddInput(preset, 'dat')
+\t\t\tui.status = 'EngineRoom DAT input added: {}'.format(preset.path)
+\t\telif par.name == 'Addoutputlane':
+\t\t\tlane = preset.par.Outputlane.eval() if len(preset.pars('Outputlane')) > 0 else ''
+\t\t\tbuilderOp.module.AddOutputLane(preset, lane)
+\t\t\tui.status = 'EngineRoom output lane added: {} {}'.format(preset.path, lane)
+\t\telif par.name == 'Createpresetui':
+\t\t\tpresetUi = builderOp.module.CreatePresetUi(preset)
+\t\t\tui.status = 'Preset UI ready: {}'.format(presetUi.path)
+\t\t\ttry:
+\t\t\t\tbar = op('/project1/ServerShowModeSideUI/ContentSystemBarV2')
+\t\t\t\tif bar is not None and hasattr(bar.ext, 'ContentSystemBar'):
+\t\t\t\t\tbar.ext.ContentSystemBar.ForceRefresh()
+\t\t\texcept Exception:
+\t\t\t\tpass
+\texcept Exception as e:
+\t\tif par.name == 'Saveenginetox':
 \t\t\tif len(preset.pars('Enginesavestatus')) > 0:
 \t\t\t\tpreset.par.Enginesavestatus = 'error: {}'.format(e)[:400]
-\t\t\tui.status = 'Engine-room tox save failed: {}'.format(e)
-\t\t\traise
+\t\tui.status = 'Engine-room action failed: {}'.format(e)
+\t\traise
 \treturn
 """
 	return pex
@@ -1641,12 +2181,28 @@ def _refresh_preset_io_route(outer):
 		return False
 
 
+def _request_engine_reload_after_save(outer):
+	if outer is None or len(outer.pars('Rendermode')) == 0:
+		return False
+	try:
+		if outer.par.Rendermode.eval() != 'engine_room':
+			return False
+	except Exception:
+		return False
+	room = _op(outer.parent(), 'EngineRoom')
+	if room is None or not hasattr(room.ext, 'EngineRoomClass'):
+		return False
+	try:
+		return bool(room.ext.EngineRoomClass.ReloadPresetFromDisk(outer.path))
+	except Exception:
+		return False
+
+
 def _ensure_preset_state_exec(outer):
 	pex = _op(outer, 'EngineRoomStateExec')
 	if pex is None:
 		pex = outer.create(parameterexecuteDAT, 'EngineRoomStateExec')
-	pex.nodeX = -850
-	pex.nodeY = 225
+	_set_node_layout(pex)
 	pex.viewer = True
 	pex.par.op = '..'
 	pex.par.pars = 'Active Armed Rendermode'
@@ -1665,7 +2221,41 @@ def _ensure_preset_state_exec(outer):
 	return pex
 
 
-def SetupPreset(outer, tox_path=None, playback_profile='realtime'):
+def CreatePresetUi(outer):
+	if isinstance(outer, str):
+		outer = op(outer)
+	if outer is None:
+		raise Exception('No preset specified')
+	presetUi = _op(outer, PRESET_UI_NAME)
+	if presetUi is not None and presetUi.OPType != 'containerCOMP':
+		raise Exception('{} exists but is not a containerCOMP'.format(presetUi.path))
+	if presetUi is None:
+		presetUi = outer.create(containerCOMP, PRESET_UI_NAME)
+		presetUi.par.w = PRESET_UI_DEFAULT_W
+		presetUi.par.h = PRESET_UI_DEFAULT_H
+	_set_node_layout(presetUi, PRESET_UI_NAME)
+	try:
+		presetUi.tags.add('preset_ui')
+		if 'content' in presetUi.tags:
+			presetUi.tags.remove('content')
+	except Exception:
+		pass
+	try:
+		presetUi.color = PRESET_UI_COLOR
+	except Exception:
+		pass
+	try:
+		presetUi.viewer = True
+	except Exception:
+		pass
+	try:
+		presetUi.allowCooking = _preset_armed(outer)
+	except Exception:
+		pass
+	return presetUi
+
+
+def SetupPreset(outer, tox_path=None):
 	if isinstance(outer, str):
 		outer = op(outer)
 	if outer is None:
@@ -1673,71 +2263,30 @@ def SetupPreset(outer, tox_path=None, playback_profile='realtime'):
 	_ensure_engine_room_builder_dat(outer.parent())
 	tox_path = tox_path if tox_path else _default_tox_path(outer)
 	_install_preset_pars(outer, tox_path)
-	_ensure_engine_io(outer)
-	_ensure_engine_settings(outer)
+	MigrateEngineIOTables(outer, destroy_legacy=True)
+	_ensure_engine_in(outer)
+	_ensure_engine_out(outer)
+	_set_node_layout(_op(outer, 'ENGINE_VALIDATION'))
+	_remove_legacy_engine_settings(outer)
 	_ensure_engine_io_class_dat(outer)
+	_ensure_engine_room_annotation(outer)
 	_sync_engine_window_pars(outer)
-	if playback_profile == 'timeline':
-		_ensure_timeline_profile(outer)
 	_ensure_gate(outer)
 	_set_preset_viewer(outer)
+	_ensure_preset_capability_pars(outer)
 	_ensure_preset_pulse_exec(outer)
 	_ensure_preset_state_exec(outer)
 	try:
 		outer.par.reinitextensions.pulse()
 	except Exception:
 		pass
+	try:
+		if hasattr(outer.ext, 'EngineIoClass'):
+			outer.ext.EngineIoClass.EnsureOps()
+	except Exception:
+		pass
 	_refresh_preset_io_route(outer)
 	return outer
-
-
-def SetupTimelinePlayerPreset(outer, tox_path=None, main_output=None, save_tox=False, set_engine_mode=False):
-	if isinstance(outer, str):
-		outer = op(outer)
-	if outer is None:
-		raise Exception('No preset specified')
-	SetupPreset(outer, tox_path=tox_path, playback_profile='timeline')
-	source = _op(outer, outer.name)
-	if source is None:
-		raise Exception('{} has no same-name source'.format(outer.path))
-	_ensure_control_source_select(outer)
-	_set_player_engine_io(outer, main_output)
-	_ensure_timeline_profile(outer)
-	_ensure_control_receiver(source)
-	_ensure_player_settings(outer)
-	SyncEngineSettings(outer, source)
-	_ensure_player_speed_control(source)
-	_ensure_player_movie_index(source)
-	_freeze_root_panel_size(source)
-	_refresh_preset_io_route(outer)
-	if save_tox:
-		SaveEngineTox(outer)
-	if set_engine_mode and len(outer.pars('Rendermode')) > 0:
-		outer.par.Rendermode = 'engine_room'
-	return outer
-
-
-def SetupTimelinePlayerPresets(content, prefix='PLY_', save_tox=False, set_engine_mode=False):
-	if isinstance(content, str):
-		content = op(content)
-	if content is None:
-		raise Exception('No Content COMP specified')
-	results = []
-	for child in sorted(content.children, key=lambda item: item.name):
-		if not child.name.startswith(prefix):
-			continue
-		if _op(child, child.name) is None:
-			results.append([child.path, 'skip', 'missing same-name source'])
-			continue
-		try:
-			SetupTimelinePlayerPreset(child, save_tox=save_tox, set_engine_mode=set_engine_mode)
-			status = 'saved' if save_tox else 'prepared'
-			if set_engine_mode:
-				status += ', engine_room'
-			results.append([child.path, 'ok', status])
-		except Exception as e:
-			results.append([child.path, 'error', str(e)])
-	return results
 
 
 def SaveEngineTox(outer):
@@ -1750,10 +2299,12 @@ def SaveEngineTox(outer):
 	try:
 		if source is None:
 			raise Exception('{} has no same-name source'.format(outer.path))
-		rows = ReadEngineIO(outer)
-		SyncEngineSettings(outer, source)
+		MigrateEngineIOTables(outer, destroy_legacy=True)
+		_remove_legacy_engine_settings(outer)
+		in_rows = ReadEngineIn(outer)
+		out_rows = ReadEngineOut(outer)
 		_sync_engine_window_pars(outer)
-		warnings = _validate_engine_io(outer, source, rows)
+		warnings = _validate_engine_io(outer, source, in_rows, out_rows)
 		tox_path = _default_tox_path(outer)
 		if len(outer.pars('Enginetoxpath')) > 0:
 			outer.par.Enginetoxpath = tox_path
@@ -1761,19 +2312,18 @@ def SaveEngineTox(outer):
 		if folder and not os.path.exists(folder):
 			os.makedirs(folder)
 		was_cooking = source.allowCooking
-		contract = None
-		contract_created = False
+		created_contract_tables = []
 		receiver_states = []
 		source.allowCooking = True
 		try:
-			contract, contract_created = _write_contract(source, rows)
-			receiver_states = _park_input_receivers_for_save(source, rows)
+			created_contract_tables = _write_contract(source, in_rows, out_rows)
+			receiver_states = _park_input_receivers_for_save(source, in_rows)
 			source.save(tox_path)
 		finally:
 			_restore_input_receivers(receiver_states)
-			if contract_created and contract is not None:
+			for table in created_contract_tables:
 				try:
-					contract.destroy()
+					table.destroy()
 				except Exception:
 					pass
 			if len(outer.pars('Rendermode')) > 0 and outer.par.Rendermode.eval() == 'engine_room':
@@ -1784,10 +2334,18 @@ def SaveEngineTox(outer):
 			outer.store('engine_io_warnings', warnings)
 		except Exception:
 			pass
-		_set_save_status(outer, 'saved: {}'.format(tox_path), warnings)
+		reload_requested = _request_engine_reload_after_save(outer)
+		status = 'saved/reloading: {}'.format(tox_path) if reload_requested else 'saved: {}'.format(tox_path)
+		_set_save_status(outer, status, warnings)
 		return tox_path
 	except Exception as e:
-		_set_save_status(outer, 'error: {}'.format(e), [])
+		current_status = ''
+		try:
+			current_status = outer.par.Enginesavestatus.eval() if len(outer.pars('Enginesavestatus')) > 0 else ''
+		except Exception:
+			current_status = ''
+		if not str(current_status).startswith('Validation failed:'):
+			_set_save_status(outer, 'error: {}'.format(e), [])
 		raise
 
 

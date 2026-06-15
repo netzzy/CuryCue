@@ -23,4 +23,6 @@ clear state while waking.
 - Guard hidden/dormant UI branches as first-class runtime states.
 - Any future listCOMP change must test Show, Edit, and Fixtures modes.
 - Cue selection code must release blocking flags with `try/finally`.
-
+- Icon-backed editable cells must normalize against model values, not rendered
+  cell text. After cue-list data recooks, refresh lister widgets through their
+  wrapper `Refresh`/`Update` pulses; do not force hidden `SelectRow()` calls.

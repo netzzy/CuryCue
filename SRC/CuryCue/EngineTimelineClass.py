@@ -138,6 +138,12 @@ class EngineTimelineClass:
 			playOverride = int(float(playOverride))
 		except Exception:
 			playOverride = -1
+		# the manual play/pause override is session-scoped: it lasts only while
+		# the preset is armed. Disarming clears it so the NEXT activation starts
+		# from the armed default (play), instead of resuming the last pause.
+		if not armed and playOverride != -1:
+			self.ownerComp.store('engine_timeline_play_override', -1)
+			playOverride = -1
 		play = playOverride if playOverride in [0, 1] else (1 if armed or activefade > 0.001 else statusPlay)
 		speed = float(self._safePar(self.ownerComp, 'Speed', self._chan(status, 'speed', 1)) or 0)
 		if speed <= 0:

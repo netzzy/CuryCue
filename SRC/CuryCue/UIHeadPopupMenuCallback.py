@@ -1,103 +1,50 @@
-﻿"""
-PopMenu callbacks
-
-Callbacks always take a single argument, which is a dictionary
-of values relevant to the callback. Print this dictionary to see what is
-being passed. The keys explain what each item is.
-
-PopMenu info keys:
-	'index': either item index or -1 for none
-	'item': the item label in the menu list
-	'row': the row from the wired dat input, if applicable
-	'details': details provided by object that caused menu to open
 """
-menu=['Записать выбранные поля в текущий ключ', 'Включать и выключать девайс синхронно', 'Переключать и оставить (макс.1)', 'Копить выбранные', 'Не переключать']
+Header pop-up menu callbacks.
+
+This menu intentionally exposes only the safe global store action. Legacy
+auto-switch modes were disconnected in the live patch and are kept out of this
+source mirror to avoid accidentally reviving them.
+"""
+
+ITEM_WRITE_SELECTED = 'Write Selected Fields to Cue'
+MENU_ITEMS = [ITEM_WRITE_SELECTED]
+
 
 def onSelect(info):
-	"""
-	User selects a menu option
-	"""
-	
+	return
+
 
 def onRollover(info):
-	"""
-	Mouse rolled over an item
-	"""
+	return
+
 
 def onOpen(info):
-	"""
-	Menu opened
-	"""
-
-	
-	menuDict=dict()
-	
-	for i in range (1, 5):
-		if int(parent.curycueui.dock.par.Autoselectdevicebycomp)+1==i:
-			menuDict[menu[i]]=1
-		else:
-			menuDict[menu[i]]=0
-
-	info['ownerComp'].par.Highlighteditems=str([menu[0]])
-	info['ownerComp'].par.Dividersafteritems=str([menu[0]])
-
-	info['ownerComp'].par.Items=str(menu)
-	info['ownerComp'].par.Checkeditems=str(menuDict)
-	# p1_1=0
-	# p1_2=0
-	# p2_2=0
-	# p2_1=0
-	# if int(parent.curycueui.dock.par.Parsselmode)==0:
-	# 	p1_1=1
-	# elif int(parent.curycueui.dock.par.Parsselmode)==1:
-	# 	p1_2=1
-	# if int(parent.curycueui.dock.par.Fades)==0:
-	# 	p2_1=1
-	# elif int(parent.curycueui.dock.par.Fades)==1:
-	# 	p2_2=1
-
-
-	# v=dict()
-	# v["Выделять только уже созданные"]=p1_1
-	# v["Выделять все поля"]=p1_2
-	# v['Fade включен']=p2_1
-	# v['Fade выключен(для отладки)']=p2_2
-	# info['ownerComp'].par.Checkeditems=str(v)
-	# dis=[]
-	# if parent.curycueui.CueListItemRightClicked==-1:
-	# 	dis=['Редактировать fade', 'Редактировать delay', 'Удалить 1 поле из ключа', 'Удалить всё выделенное']
-	# info['ownerComp'].par.Disableditems=str(dis)
-
+	menu = info['ownerComp']
+	menu.par.Items = repr(MENU_ITEMS)
+	menu.par.Highlighteditems = repr([ITEM_WRITE_SELECTED])
+	menu.par.Dividersafteritems = repr([])
+	menu.par.Checkeditems = repr({})
+	menu.par.Disableditems = repr([])
+	return
 
 
 def onClose(info):
-	"""
-	Menu closed
-	"""
+	return
+
 
 def onMouseDown(info):
-	"""
-	Item pressed
-	"""
-	
+	return
+
 
 def onMouseUp(info):
-	"""
-	Item released
-	"""
+	return
+
 
 def onClick(info):
-	"""
-	Item pressed and released
-	"""
-	
-	if info["index"]>0:
-		parent.curycueui.dock.par.Autoselectdevicebycomp=info["index"]-1
-
-	if info['item']==menu[0]:
+	if info.get('item') == ITEM_WRITE_SELECTED or info.get('index') == 0:
 		parent.curycueui.dock.Storeselected()
+	return
+
 
 def onLostFocus(info):
-	"""
-	Menu lost focus
-	"""
+	return

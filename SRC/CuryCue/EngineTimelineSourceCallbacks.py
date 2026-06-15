@@ -92,6 +92,50 @@ def _nativeOuterPreset(root):
 		return False
 
 
+def _holdFrame(root, default):
+	try:
+		return int(root.fetch('engine_timeline_hold_frame', default))
+	except Exception:
+		return default
+
+
+def _storeHoldFrame(root, frame):
+	try:
+		root.store('engine_timeline_hold_frame', int(frame))
+	except Exception:
+		pass
+
+
+def _pinLocalTimeFrame(root, timeOp, play):
+	# Isolated engine tox has no global project timeline, so a STOPPED local
+	# time (AnimationTimeControl/T/local/time) derives its frame from the ATC
+	# chain -> self-reference -> cook dependency loop. A RUNNING time COMP is
+	# already an independent source (advances from its own clock), so leave it
+	# alone. The frame in rx_timeline is the engine's OWN status echoed back by
+	# the room, not an external command, so we never follow it here (that would
+	# chase the echo and freeze playback); explicit host commands arrive as
+	# seek_request / reset_request and are handled in applyTimeline.
+	#   - playing -> leave alone (source, no loop, self-advances)
+	#   - stopped -> pin a held constant frame, which breaks the cycle
+	# Generic; never inspects what the preset renders.
+	if timeOp is None or len(timeOp.pars('frame')) == 0:
+		return
+	if play:
+		return
+	startFrame = int(float(_par(root.op('AnimationTimeControl'), 'Start', 1) or 1))
+	frame = _holdFrame(root, startFrame)
+	_storeHoldFrame(root, frame)
+	try:
+		if int(getattr(timeOp, 'frame', frame)) != frame:
+			timeOp.frame = frame
+	except Exception:
+		try:
+			timeOp.frame = frame
+		except Exception:
+			pass
+	return
+
+
 def applyTimeline(root=None):
 	root = root or _root()
 	nativeOuter = _nativeOuterPreset(root)
@@ -103,6 +147,12 @@ def applyTimeline(root=None):
 	play = _chan(rx, 'play', None)
 	if not nativeOuter and play is not None and len(timeOp.pars('play')) > 0:
 		_setConstant(timeOp.par.play, bool(play))
+
+	# in native mode the global project timeline is the frame authority; only
+	# pin the isolated-tox local time when running under the engine
+	if not nativeOuter:
+		playing = bool(play) if play is not None else bool(_par(timeOp, 'play', False))
+		_pinLocalTimeFrame(root, timeOp, playing)
 
 	speed = _controlSpeed(root, _chan(rx, 'speed', None))
 	if speed is not None and len(root.pars('Speed')) > 0 and root.par.Speed.mode != ParMode.EXPRESSION:

@@ -23,6 +23,7 @@ class CuryCueStructsDef:
         fixture_par_ref: Any=None
         is_key: bool = False
         is_derived: bool = False
+        loaded_by_direct: bool = False
     @dataclass
     class FIXTURE:
         id: int = 0

@@ -18,7 +18,8 @@ MANAGED_PARS = set([
 ])
 
 HOST_TOX_PATH = 'TOX/engine_hosts/EngineHost.v0.tox'
-ENGINE_IO_HEADERS = ['name', 'kind', 'dir', 'required', 'local_op', 'source_op']
+ENGINE_IN_HEADERS = ['name', 'transmitter', 'receiver', 'kind', 'required']
+ENGINE_OUT_HEADERS = ['route', 'source_node', 'kind', 'required']
 DEFAULT_CHANNEL_NAMESPACE = 'EngineIo'
 
 
@@ -229,7 +230,13 @@ class EngineRoomClass:
 			return False
 		return self._safePar(preset, 'Rendermode', 'native') == 'engine_room'
 
-	def _engineIoDat(self, preset):
+	def _engineInDat(self, preset):
+		return preset.op('ENGINE_IN') if preset is not None else None
+
+	def _engineOutDat(self, preset):
+		return preset.op('ENGINE_OUT') if preset is not None else None
+
+	def _legacyEngineIoDat(self, preset):
 		return preset.op('ENGINE_IO') if preset is not None else None
 
 	def _tableHeaders(self, dat):
@@ -237,8 +244,7 @@ class EngineRoomClass:
 			return []
 		return [dat[0, col].val.strip() for col in range(dat.numCols)]
 
-	def _engineIoRows(self, preset):
-		dat = self._engineIoDat(preset)
+	def _tableRows(self, dat, requiredKey):
 		headers = self._tableHeaders(dat)
 		rows = []
 		if not headers:
@@ -247,19 +253,49 @@ class EngineRoomClass:
 			item = {}
 			for col, key in enumerate(headers):
 				item[key] = dat[rowIndex, col].val.strip() if col < dat.numCols else ''
-			if item.get('name', ''):
+			if item.get(requiredKey, ''):
 				rows.append(item)
 		return rows
+
+	def _legacyEngineIoRows(self, preset):
+		return self._tableRows(self._legacyEngineIoDat(preset), 'name')
+
+	def _engineInRows(self, preset):
+		rows = self._tableRows(self._engineInDat(preset), 'name')
+		if rows:
+			return rows
+		legacy = []
+		for row in self._legacyEngineIoRows(preset):
+			if row.get('dir', '').lower() == 'in':
+				legacy.append({
+					'name': row.get('name', ''),
+					'transmitter': row.get('transmitter', '') or 'tx_{}'.format(row.get('name', '')),
+					'receiver': row.get('receiver', ''),
+					'kind': row.get('kind', ''),
+					'required': row.get('required', ''),
+				})
+		return legacy
+
+	def _engineOutRows(self, preset):
+		rows = self._tableRows(self._engineOutDat(preset), 'route')
+		if rows:
+			return rows
+		legacy = []
+		for row in self._legacyEngineIoRows(preset):
+			if row.get('dir', '').lower() == 'out':
+				legacy.append({
+					'route': row.get('name', ''),
+					'source_node': row.get('transmitter', ''),
+					'kind': row.get('kind', ''),
+					'required': row.get('required', ''),
+				})
+		return legacy
 
 	def _required(self, value):
 		return str(value).strip().lower() not in ['', '0', 'false', 'no', 'off']
 
 	def _inputRows(self, preset):
-		rows = []
-		for row in self._engineIoRows(preset):
-			if row.get('dir', '').lower() == 'in':
-				rows.append(row)
-		return rows
+		return self._engineInRows(preset)
 
 	def _inputIndex(self, index):
 		return index
@@ -339,6 +375,17 @@ class EngineRoomClass:
 		if oldState != state or oldSlot != newSlot:
 			self.WriteStatus()
 
+	def _finishSaveReloadStatus(self, preset):
+		if preset is None or len(preset.pars('Enginesavestatus')) == 0:
+			return
+		try:
+			status = str(preset.par.Enginesavestatus.eval())
+		except Exception:
+			return
+		if status.startswith('saved/reloading:'):
+			self._setPar(preset, 'Enginesavestatus', status.replace('saved/reloading:', 'saved/reloaded:', 1))
+		return
+
 	def _setPresetWarnings(self, preset, warning):
 		if preset is None:
 			return
@@ -375,6 +422,206 @@ class EngineRoomClass:
 			return len(dst.inputs) > inputIndex and dst.inputs[inputIndex] == src
 		except Exception:
 			return False
+
+	def _datInputRows(self, preset):
+		return [row for row in self._inputRows(preset) if row.get('kind', '').lower() == 'dat']
+
+	def _emptyDatInputSource(self):
+		dat = self.ownerComp.op('EMPTY_TX_DAT')
+		if dat is None:
+			try:
+				dat = self.ownerComp.create(tableDAT, 'EMPTY_TX_DAT')
+				dat.nodeX = -100
+				dat.nodeY = -500
+				dat.viewer = True
+			except Exception:
+				return None
+		try:
+			dat.clear()
+		except Exception:
+			pass
+		return dat
+
+	def _slotDatInputIndex(self, slot, inputName):
+		if slot is None:
+			return None
+		try:
+			for index, connector in enumerate(slot.inputConnectors):
+				inOp = connector.inOP
+				if inOp is None:
+					continue
+				if str(inOp.family) == 'DAT' and inOp.name == inputName:
+					return index
+		except Exception:
+			pass
+		return None
+
+	def _datInputBridge(self, slot, name):
+		if slot is None or not name:
+			return None
+		bridgeName = '{}_tx_{}_CONVERT'.format(slot.name, name)
+		bridge = self.ownerComp.op(bridgeName)
+		if bridge is None:
+			try:
+				bridge = self.ownerComp.create(convertDAT, bridgeName)
+				bridge.nodeX = slot.nodeX - 250
+				bridge.nodeY = slot.nodeY + 140
+				bridge.viewer = True
+			except Exception:
+				return None
+		try:
+			bridge.allowCooking = True
+		except Exception:
+			pass
+		try:
+			if len(bridge.pars('how')) > 0:
+				bridge.par.how = 'table'
+		except Exception:
+			pass
+		return bridge
+
+	def _datInputSelect(self, slot, name, source):
+		if slot is None or not name or source is None:
+			return None
+		selectName = '{}_tx_{}_SELECT'.format(slot.name, name)
+		select = self.ownerComp.op(selectName)
+		if select is None:
+			try:
+				select = self.ownerComp.create(selectDAT, selectName)
+				select.nodeX = slot.nodeX - 500
+				select.nodeY = slot.nodeY + 140
+				select.viewer = True
+			except Exception:
+				return None
+		try:
+			if len(select.pars('dat')) > 0:
+				select.par.dat = source.path
+		except Exception:
+			return None
+		try:
+			select.allowCooking = True
+		except Exception:
+			pass
+		return select
+
+	def _connectDatInputSource(self, slot, inputIndex, name, source):
+		select = self._datInputSelect(slot, name, source)
+		bridge = self._datInputBridge(slot, name)
+		if select is None or bridge is None:
+			return False
+		if not self._connect(select, bridge, 0):
+			return False
+		return self._connect(bridge, slot, inputIndex)
+
+	def _setPresetInputWarnings(self, preset, warnings):
+		text = '; '.join(warnings) if isinstance(warnings, list) else str(warnings or '')
+		oldText = self._presetInputWarnings(preset)
+		try:
+			if text:
+				preset.store('engine_room_input_warnings', text)
+				if text != oldText:
+					self._announce('EngineRoom input warning: {}: {}'.format(preset.path, text))
+			else:
+				preset.unstore('engine_room_input_warnings')
+		except Exception:
+			pass
+		return text
+
+	def _presetInputWarnings(self, preset):
+		try:
+			return preset.fetch('engine_room_input_warnings', '')
+		except Exception:
+			return ''
+
+	def _hostInputWarnings(self, slot):
+		try:
+			return self._datValue(self._slotStatusDat(slot), 'input_warning', '')
+		except Exception:
+			return ''
+
+	def _combinedInputWarnings(self, preset, slot):
+		warnings = []
+		for warning in [self._presetInputWarnings(preset), self._hostInputWarnings(slot)]:
+			warning = str(warning or '').strip()
+			if warning and warning not in warnings:
+				warnings.append(warning)
+		return '; '.join(warnings)
+
+	def _connectDatInputs(self, slot, preset, writeWarnings=True):
+		warnings = []
+		ok = True
+		empty = None
+		datRows = self._datInputRows(preset)
+		for row in datRows:
+			name = row.get('name', '')
+			inputName = row.get('transmitter', '')
+			required = self._required(row.get('required', ''))
+			source = preset.op(inputName) if preset is not None and inputName else None
+			if source is None or str(source.family) != 'DAT':
+				warnings.append('{} missing DAT source {}'.format(name, inputName))
+				if required:
+					ok = False
+				empty = empty or self._emptyDatInputSource()
+				source = empty
+			inputIndex = self._slotDatInputIndex(slot, inputName)
+			if inputIndex is None:
+				warnings.append('{} missing Engine COMP DAT input {}'.format(name, inputName))
+				if required:
+					ok = False
+				continue
+			if source is None:
+				continue
+			if not self._connectDatInputSource(slot, inputIndex, name, source):
+				warnings.append('{} failed to connect {}'.format(name, inputName))
+				if required:
+					ok = False
+		if writeWarnings:
+			self._setPresetInputWarnings(preset, warnings)
+		return ok
+
+	def _datInputsConnected(self, slot, preset):
+		for row in self._datInputRows(preset):
+			name = row.get('name', '')
+			inputName = row.get('transmitter', '')
+			required = self._required(row.get('required', ''))
+			source = preset.op(inputName) if preset is not None and inputName else None
+			if source is None or str(source.family) != 'DAT':
+				if required:
+					return False
+				continue
+			inputIndex = self._slotDatInputIndex(slot, inputName)
+			if inputIndex is None:
+				if required:
+					return False
+				continue
+			bridge = self._datInputBridge(slot, name)
+			select = self.ownerComp.op('{}_tx_{}_SELECT'.format(slot.name, name))
+			if bridge is None or select is None:
+				return False
+			try:
+				if len(select.pars('dat')) == 0 or str(select.par.dat.val).strip() != source.path:
+					return False
+			except Exception:
+				return False
+			if not self._isConnectedInput(bridge, 0, select):
+				return False
+			if not self._isConnectedInput(slot, inputIndex, bridge):
+				return False
+		return True
+
+	def _clearSlotDatInputs(self, slot):
+		empty = self._emptyDatInputSource()
+		if slot is None or empty is None:
+			return
+		try:
+			for index, connector in enumerate(slot.inputConnectors):
+				inOp = connector.inOP
+				if inOp is not None and str(inOp.family) == 'DAT':
+					name = inOp.name[3:] if inOp.name.startswith('tx_') else inOp.name
+					self._connectDatInputSource(slot, index, name, empty)
+		except Exception:
+			pass
+		return
 
 	def _routingOutputNames(self):
 		table = self.ownerComp.parent().op('PresetsRoutingTable') if self.ownerComp is not None and self.ownerComp.parent() is not None else None
@@ -451,26 +698,23 @@ class EngineRoomClass:
 		return out
 
 	def _topOutputConnector(self, slot, outputName=None):
+		# the host exposes one root outTOP per contract lane, named exactly
+		# like the lane; match strictly by name. No first-TOP fallback: an
+		# unmatched lane must go black, never another lane's picture.
 		if slot is None:
 			return None
 		outputName = outputName or self._defaultOutputName()
-		firstTop = None
-		preferredNames = [outputName]
-		preset = op(self._slotFetch(slot, 'engine_owner', ''))
-		for name in self._localOutputNames(preset, outputName):
-			if name not in preferredNames:
-				preferredNames.append(name)
+		if not outputName:
+			return None
 		for connector in slot.outputConnectors:
 			outOp = connector.outOP
 			if outOp is None:
 				continue
 			if str(outOp.family) != 'TOP':
 				continue
-			if firstTop is None:
-				firstTop = connector
-			if outOp.name in preferredNames:
+			if outOp.name == outputName:
 				return connector
-		return firstTop
+		return None
 
 	def _statusOutputConnector(self, slot):
 		if slot is None:
@@ -719,16 +963,15 @@ class EngineRoomClass:
 
 	def _localOutputNames(self, preset, outputName):
 		names = []
-		rows = self._engineIoRows(preset)
-		topOutRows = [row for row in rows if row.get('dir', '').lower() == 'out' and row.get('kind', '').lower() == 'top']
+		topOutRows = [row for row in self._engineOutRows(preset) if row.get('kind', '').lower() == 'top']
 		for row in topOutRows:
-			rowName = row.get('name', '')
-			localName = row.get('local_op', '')
+			rowName = row.get('route', '')
+			localName = row.get('source_node', '')
 			if rowName == outputName or localName == outputName:
 				if localName and localName not in names:
 					names.append(localName)
 		if len(topOutRows) == 1 and outputName == self._defaultOutputName():
-			localName = topOutRows[0].get('local_op', '')
+			localName = topOutRows[0].get('source_node', '')
 			if localName and localName not in names:
 				names.append(localName)
 		if outputName and outputName not in names:
@@ -737,12 +980,10 @@ class EngineRoomClass:
 
 	def _outputRows(self, preset):
 		rows = []
-		for row in self._engineIoRows(preset):
-			if row.get('dir', '').lower() != 'out':
-				continue
+		for row in self._engineOutRows(preset):
 			if row.get('kind', '').lower() != 'top':
 				continue
-			name = row.get('name', '')
+			name = row.get('route', '')
 			if not name:
 				continue
 			rows.append(row)
@@ -751,7 +992,7 @@ class EngineRoomClass:
 	def _outputNames(self, preset):
 		names = []
 		for row in self._outputRows(preset):
-			name = row.get('name', '')
+			name = row.get('route', '')
 			if name and name not in names:
 				names.append(name)
 		return names
@@ -771,7 +1012,18 @@ class EngineRoomClass:
 	def _innerSource(self, preset):
 		return preset.op(preset.name) if preset is not None else None
 
-	def _callNativeInit(self, preset, eventName='native_load'):
+	# Unified content-init dispatch, native side (mirror of
+	# EngineHostClass._runContentInit). The preset's PRESET_INIT module is
+	# authored ONCE and runs identically in native and engine: onActivate on
+	# every activation, onRelease on deactivation. Native runs it on the inner
+	# source in the main process; engine runs the same module inside TouchEngine.
+	# Legacy onNativeLoad is honored for backward compatibility.
+	_NATIVE_INIT_HOOKS = {
+		'activate': ('onActivate', ['onNativeLoad']),
+		'release': ('onRelease', ['onNativeRelease']),
+	}
+
+	def _runNativeContentInit(self, preset, event):
 		source = self._innerSource(preset)
 		if source is None:
 			return False
@@ -780,24 +1032,52 @@ class EngineRoomClass:
 				return False
 		except Exception:
 			pass
-		initDat = source.op('ENGINE_INIT')
+		initDat = source.op('PRESET_INIT')
 		if initDat is None:
 			return True
+		unified, legacy = self._NATIVE_INIT_HOOKS.get(event, (None, []))
+		func = None
 		try:
-			func = getattr(initDat.module, 'onNativeLoad', None)
+			module = initDat.module
+			if unified is not None:
+				func = getattr(module, unified, None)
+			if func is None:
+				for name in legacy:
+					func = getattr(module, name, None)
+					if func is not None:
+						break
 		except Exception:
 			return False
 		if func is None:
 			return True
 		try:
 			func({
-				'event': eventName,
+				'event': event,
+				'mode': 'native',
 				'preset_path': preset.path,
 				'source_path': source.path,
 			})
 			return True
 		except Exception:
 			return False
+
+	def NativeActivationSync(self, preset):
+		# Fire the content init hook on native arm/disarm transitions so native
+		# behaves like engine. Called from the native branch of UpdatePreset.
+		if preset is None:
+			return
+		armed = bool(self._safePar(preset, 'Armed', False))
+		try:
+			wasActive = bool(preset.fetch('preset_init_native_active', False))
+		except Exception:
+			wasActive = False
+		if armed and not wasActive:
+			self._runNativeContentInit(preset, 'activate')
+			preset.store('preset_init_native_active', True)
+		elif not armed and wasActive:
+			self._runNativeContentInit(preset, 'release')
+			preset.store('preset_init_native_active', False)
+		return
 
 	def _asTopSource(self, preset, source, outputName=None):
 		if source is None:
@@ -825,32 +1105,43 @@ class EngineRoomClass:
 		return None
 
 	def _setOutputGate(self, preset, slot=None):
+		# warnings are user-facing (announced + stored on Engineiowarnings) and
+		# must flag only real faults. A slot that is simply not ready yet is the
+		# expected load transition: gate to black silently, report not-fully-
+		# gated via the return value, but do not warn the user.
 		warnings = []
+		gated = True
 		usable = self._slotReady(slot)
 		if usable:
 			self._slotTimelineStatusChop(slot)
 		outputNames = self._outputNames(preset)
 		if not outputNames:
-			warnings.append('no TOP output lanes declared in ENGINE_IO')
+			warnings.append('no TOP output lanes declared in ENGINE_OUT')
+		inputWarnings = self._combinedInputWarnings(preset, slot)
+		if inputWarnings:
+			warnings.append(inputWarnings)
 		for outputName in outputNames:
 			selector = self._engineSwitch(preset, outputName)
 			if selector is None:
 				warnings.append('missing selector for {}'.format(outputName))
+				gated = False
 				continue
 			black = self._black(preset)
 			if not usable:
 				self._selectTop(selector, black)
-				warnings.append('{} uses black fallback while slot is not ready'.format(outputName))
+				gated = False
 				continue
 			out = self._slotOutputTop(slot, outputName)
 			if out is None:
 				self._selectTop(selector, black)
 				warnings.append('slot output missing for {}'.format(outputName))
+				gated = False
 				continue
 			if not self._selectTop(selector, out):
 				warnings.append('failed to select engine output for {}'.format(outputName))
+				gated = False
 		self._setPresetWarnings(preset, '; '.join(warnings))
-		return not bool(warnings)
+		return gated and not warnings
 
 	def _setNativeGate(self, preset):
 		for outputName in self._outputNames(preset):
@@ -866,14 +1157,16 @@ class EngineRoomClass:
 		return preset.op(name)
 
 	def ConnectInputs(self, slot, preset):
-		return self._setPresetEngineRoute(preset, slot)
+		routeOk = self._setPresetEngineRoute(preset, slot)
+		datOk = self._connectDatInputs(slot, preset)
+		return routeOk and datOk
 
 	def InputsConnected(self, slot, preset):
 		ext = self._presetEngineIo(preset)
 		if ext is None:
 			return False
 		try:
-			return ext.CurrentPrefix() == self._routePrefix(slot)
+			return ext.CurrentPrefix() == self._routePrefix(slot) and self._datInputsConnected(slot, preset)
 		except Exception:
 			return False
 
@@ -911,6 +1204,7 @@ class EngineRoomClass:
 		self._slotStore(slot, 'engine_last_state', 'loading')
 		self._slotStore(slot, 'engine_loaded_tox_request', '')
 		self._slotStore(slot, 'engine_external_map_request', '')
+		self._slotStore(slot, 'engine_tox_stamp', '')
 		self._slotStore(slot, 'engine_params_synced', False)
 		self._setPresetEngineRoute(preset, slot)
 		self._configureSlotProcess(slot)
@@ -955,8 +1249,20 @@ class EngineRoomClass:
 			and len(slot.pars('Presettoxpath')) > 0
 			and len(slot.pars('Loadrequest')) > 0
 			and len(slot.pars('Clearrequest')) > 0
+			and len(slot.pars('Resetrequest')) > 0
 			and len(slot.pars('Routeprefix')) > 0
 		)
+
+	def _toxFileStamp(self, toxPath):
+		try:
+			path = self._normPath(toxPath)
+			stat = os.stat(toxPath)
+			mtime = getattr(stat, 'st_mtime_ns', None)
+			if mtime is None:
+				mtime = int(stat.st_mtime * 1000000000)
+			return '{}|{}|{}'.format(path, int(mtime), int(stat.st_size))
+		except Exception:
+			return self._normPath(toxPath)
 
 	def _requestHostPreset(self, slot, preset, toxPath):
 		if not self._hostParsReady(slot):
@@ -969,9 +1275,11 @@ class EngineRoomClass:
 		status = self._datValue(statusDat, 'status', '')
 		loadedTox = self._datValue(statusDat, 'loaded_tox', '')
 		routeKey = self._routePrefix(slot)
+		toxStamp = self._toxFileStamp(toxPath)
 		needRequest = (
 			self._slotFetch(slot, 'engine_loaded_tox_request', '') != toxPath
 			or self._slotFetch(slot, 'engine_route_request', '') != routeKey
+			or self._slotFetch(slot, 'engine_tox_stamp', '') != toxStamp
 		)
 		if (
 			not needRequest
@@ -983,7 +1291,10 @@ class EngineRoomClass:
 			not needRequest
 			and loadedTox
 			and self._normPath(loadedTox) != self._normPath(toxPath)
-			and status in ['ready', 'empty', 'output_only', 'no_output', 'tox_missing']
+			and (
+				status in ['ready', 'empty', 'output_only', 'no_output', 'tox_missing']
+				or status.startswith('input_waiting')
+			)
 		):
 			needRequest = True
 		if needRequest:
@@ -991,6 +1302,7 @@ class EngineRoomClass:
 				return False
 			self._slotStore(slot, 'engine_loaded_tox_request', toxPath)
 			self._slotStore(slot, 'engine_route_request', routeKey)
+			self._slotStore(slot, 'engine_tox_stamp', toxStamp)
 		return routeOk
 
 	def RequestSlot(self, presetPath):
@@ -1020,9 +1332,12 @@ class EngineRoomClass:
 			if (
 				self._safePar(preset, 'Enginestate', '') == 'ready'
 				and self._slotFetch(slot, 'engine_loaded_tox_request', '') == toxPath
+				and self._slotFetch(slot, 'engine_tox_stamp', '') == self._toxFileStamp(toxPath)
 				and self.InputsConnected(slot, preset)
 				and self._hostPresetReady(slot, toxPath)
 			):
+				self._setPresetWarnings(preset, self._combinedInputWarnings(preset, slot))
+				self._finishSaveReloadStatus(preset)
 				return True
 			if len(slot.pars('play')) > 0:
 				try:
@@ -1035,6 +1350,7 @@ class EngineRoomClass:
 				self._requestHostPreset(slot, preset, toxPath)
 				if self._hostPresetReady(slot, toxPath):
 					self._setOutputGate(preset, slot)
+					self._finishSaveReloadStatus(preset)
 					return True
 				self._setOutputGate(preset, None)
 				self._setPresetStatus(preset, 'preset_loading', slot)
@@ -1048,18 +1364,54 @@ class EngineRoomClass:
 		if self._slotReady(slot) and not hostOk:
 			state = 'host_loading'
 		elif self._slotReady(slot) and hostOk and not presetReady:
-			state = 'preset_loading'
+			hostStatus = self._datValue(self._slotStatusDat(slot), 'status', '')
+			if hostStatus.startswith('input_waiting'):
+				# surface which lanes the host is still waiting for
+				state = hostStatus[:64]
+			else:
+				state = 'preset_loading'
 		elif self._slotReady(slot) and hostOk:
 			state = 'ready'
 		self._setPresetStatus(preset, state, slot)
+		if state == 'ready':
+			self._finishSaveReloadStatus(preset)
 		return self._slotReady(slot) and hostOk and presetReady
+
+	def ReloadPresetFromDisk(self, presetPath):
+		preset = op(presetPath) if isinstance(presetPath, str) else presetPath
+		if preset is None or not self._useEngineMode(preset):
+			return False
+		slot = self._slotByOwner(preset.path)
+		if slot is None:
+			return False
+		if self._hostParsReady(slot):
+			self._clearSlotDatInputs(slot)
+			self._incrementPar(slot, 'Clearrequest')
+			self._setPar(slot, 'Presettoxpath', '')
+			self._setPar(slot, 'Routeprefix', '')
+		self._slotStore(slot, 'engine_loaded_tox_request', '')
+		self._slotStore(slot, 'engine_route_request', '')
+		self._slotStore(slot, 'engine_tox_stamp', '')
+		self._slotStore(slot, 'engine_params_synced', False)
+		self._setOutputGate(preset, None)
+		self._setPresetStatus(preset, 'preset_loading', slot)
+		try:
+			run(
+				"room = op({!r})\nif room is not None:\n\troom.ext.EngineRoomClass.RequestSlot({!r})".format(self.ownerComp.path, preset.path),
+				delayFrames=2
+			)
+		except Exception:
+			return False
+		return True
 
 	def ReleaseSlot(self, presetPath):
 		preset = op(presetPath) if isinstance(presetPath, str) else presetPath
 		slot = self._slotByOwner(preset.path if preset is not None else presetPath)
 		if preset is not None:
 			self._setNativeGate(preset)
-			self._callNativeInit(preset, 'native_release')
+			# engine-side release fires inside the host (ClearPreset -> onRelease);
+			# native activate/release is handled by NativeActivationSync in the
+			# native UpdatePreset branch, so nothing to fire here.
 			self._setPresetStatus(preset, 'native', None)
 			if bool(self._safePar(preset, 'Armed', False)):
 				self._setPresetNativeRoute(preset)
@@ -1068,6 +1420,7 @@ class EngineRoomClass:
 		if slot is None:
 			return False
 		if self._hostParsReady(slot):
+			self._clearSlotDatInputs(slot)
 			self._incrementPar(slot, 'Clearrequest')
 			self._setPar(slot, 'Presettoxpath', '')
 			self._setPar(slot, 'Routeprefix', '')
@@ -1086,6 +1439,7 @@ class EngineRoomClass:
 		self._slotStore(slot, 'engine_loaded_tox_request', '')
 		self._slotStore(slot, 'engine_external_map_request', '')
 		self._slotStore(slot, 'engine_route_request', '')
+		self._slotStore(slot, 'engine_tox_stamp', '')
 		self._slotStore(slot, 'engine_params_synced', False)
 		self._resetSlotOutputTop(slot)
 		self._ensureHostComponent(slot)
@@ -1098,12 +1452,6 @@ class EngineRoomClass:
 			return False
 		if len(slot.pars('Resetrequest')) > 0:
 			return self._incrementPar(slot, 'Resetrequest')
-		if len(slot.pars('Resetfeedbacks')) > 0:
-			try:
-				slot.par.Resetfeedbacks.pulse()
-				return True
-			except Exception:
-				return False
 		return False
 
 	def OpenPresetWindow(self, presetPath):
@@ -1132,7 +1480,17 @@ class EngineRoomClass:
 				else:
 					self._disablePresetIo(preset)
 			self._setNativeGate(preset)
+			# native content init runs the SAME PRESET_INIT.onActivate/onRelease
+			# as engine, on arm/disarm transitions
+			self.NativeActivationSync(preset)
 			return False
+		# leaving the native lifecycle for engine mode: clear the native-active
+		# latch so a later return to native re-fires onActivate
+		try:
+			if bool(preset.fetch('preset_init_native_active', False)):
+				preset.store('preset_init_native_active', False)
+		except Exception:
+			pass
 		return self.RequestSlot(preset)
 
 	def IsPresetActive(self, presetPath):

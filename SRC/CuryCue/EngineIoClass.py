@@ -1,4 +1,16 @@
 DEFAULT_CHANNEL_NAMESPACE = 'EngineIo'
+TX_LAYOUT = {
+	'tx_top': (-500, 375),
+	'tx_dat': (-500, 225),
+	'tx_chop': (-500, 100),
+	'tx_timeline': (-500, -50),
+}
+RX_LAYOUT = {
+	'rx_chop': (-900, 370),
+	'rx_dat': (-900, 230),
+	'rx_top': (-900, 90),
+	'rx_timeline': (-625, 700),
+}
 
 
 class EngineIoClass:
@@ -7,6 +19,10 @@ class EngineIoClass:
 		return
 
 	def _dat(self):
+		dat = self.ownerComp.op('ENGINE_IN')
+		if dat is not None:
+			return dat
+		# Legacy read-only fallback while old presets are being migrated.
 		return self.ownerComp.op('ENGINE_IO')
 
 	def _headers(self):
@@ -25,12 +41,25 @@ class EngineIoClass:
 			item = {}
 			for col, key in enumerate(headers):
 				item[key] = dat[rowIndex, col].val.strip() if col < dat.numCols else ''
+			if dat.name == 'ENGINE_IO':
+				if item.get('dir', '').lower() != 'in':
+					continue
+				item = {
+					'name': item.get('name', ''),
+					'transmitter': item.get('transmitter', '') or 'tx_{}'.format(item.get('name', '')),
+					'receiver': item.get('receiver', ''),
+					'kind': item.get('kind', ''),
+					'required': item.get('required', ''),
+				}
 			if item.get('name', ''):
 				rows.append(item)
 		return rows
 
 	def _inputRows(self):
-		return [row for row in self.Rows() if row.get('dir', '').lower() == 'in']
+		return self.Rows()
+
+	def _isRequired(self, row):
+		return str(row.get('required', '')).strip().lower() not in ['', '0', 'false', 'no', 'off']
 
 	def _namespace(self):
 		namespace = ''
@@ -152,12 +181,8 @@ class EngineIoClass:
 		except Exception:
 			return False
 
-	def _source(self, row):
-		name = row.get('source_op', '')
-		return self.ownerComp.op(name) if name else None
-
 	def _tx(self, row):
-		return self.ownerComp.op('tx_{}'.format(row.get('name', '')))
+		return self.ownerComp.op(row.get('transmitter', ''))
 
 	def _hasInput(self, opObj):
 		try:
@@ -171,8 +196,20 @@ class EngineIoClass:
 	def _receiverParent(self):
 		return self._inner()
 
+	def _applyLayout(self, opObj, layout):
+		if opObj is None or layout is None:
+			return
+		try:
+			opObj.nodeX = layout[0]
+			opObj.nodeY = layout[1]
+		except Exception:
+			pass
+		return
+
 	def _createTx(self, row):
-		name = 'tx_{}'.format(row.get('name', ''))
+		name = row.get('transmitter', '')
+		if not name:
+			return None
 		kind = row.get('kind', '').lower()
 		tx = self.ownerComp.op(name)
 		created = False
@@ -181,31 +218,31 @@ class EngineIoClass:
 				tx = self.ownerComp.create(syphonspoutoutTOP, name)
 			elif kind == 'chop':
 				tx = self.ownerComp.create(sharedmemoutCHOP, name)
+			elif kind == 'dat':
+				tx = self.ownerComp.create(nullDAT, name)
 			else:
 				return None
 			created = True
-			txLayout = {
-				'control': (-675, 825),
-				'timeline': (-650, -50),
-			}
-			tx.nodeX, tx.nodeY = txLayout.get(
-				row.get('name', ''),
-				(-250, 700 - 140 * len([c for c in self.ownerComp.children if c.name.startswith('tx_')]))
-			)
 			tx.viewer = True
 		if created:
-			source = self._source(row)
-			if source is not None and self._sameFamily(source, row.get('kind', '')):
-				self._connect(source, tx)
+			layout = TX_LAYOUT.get(name, None)
+			if layout is None:
+				layout = (-250, 700 - 140 * len([c for c in self.ownerComp.children if c.name.startswith('tx_')]))
+			self._applyLayout(tx, layout)
+		# tx is created empty. The user wires their data into the declared
+		# transmitter; the only builder-generated source (timeline) is wired
+		# explicitly by AddTimelineProfile.
 		return tx
 
 	def _createRx(self, row):
 		parentOp = self._receiverParent()
 		if parentOp is None:
 			return None
-		name = row.get('local_op', '')
+		# inputs only: the inner receiver node name is the 'receiver' column
+		name = row.get('receiver', '')
 		kind = row.get('kind', '').lower()
 		rx = parentOp.op(name) if name else None
+		created = False
 		if rx is None:
 			if kind == 'top':
 				rx = parentOp.create(syphonspoutinTOP, name)
@@ -213,11 +250,21 @@ class EngineIoClass:
 					rx.par.usespoutactivesender = False
 			elif kind == 'chop':
 				rx = parentOp.create(sharedmeminCHOP, name)
+			elif kind == 'dat':
+				rx = parentOp.create(selectDAT, name)
+				if len(rx.pars('dat')) > 0:
+					rx.par.dat = '../{}'.format(row.get('transmitter', ''))
 			else:
 				return None
-			rx.nodeX = -900
-			rx.nodeY = 650 - 140 * len([c for c in parentOp.children if c.name.startswith('rx_')])
+			created = True
 			rx.viewer = True
+		elif kind == 'dat' and rx.OPType == 'selectDAT' and len(rx.pars('dat')) > 0:
+			rx.par.dat = '../{}'.format(row.get('transmitter', ''))
+		if created:
+			layout = RX_LAYOUT.get(name, None)
+			if layout is None:
+				layout = (-900, 650 - 140 * len([c for c in parentOp.children if c.name.startswith('rx_')]))
+			self._applyLayout(rx, layout)
 		return rx
 
 	def _connect(self, src, dst):
@@ -281,6 +328,8 @@ class EngineIoClass:
 
 	def _setChannelPair(self, tx, rx, row, channelName):
 		kind = row.get('kind', '').lower()
+		if kind == 'dat':
+			return tx is not None and rx is not None, False
 		if kind != 'chop':
 			ok = self._setChannel(tx, kind, channelName)
 			ok = self._setChannel(rx, kind, channelName) and ok
@@ -306,6 +355,8 @@ class EngineIoClass:
 				ok = False
 				continue
 			if not self._hasInput(tx):
+				if row.get('kind', '').lower() == 'dat' and not self._isRequired(row):
+					continue
 				ok = False
 				continue
 			try:
@@ -321,9 +372,9 @@ class EngineIoClass:
 		conflict = False
 		for row in self._inputRows():
 			channelName = self.ChannelName(row, prefix)
-			tx = self.ownerComp.op('tx_{}'.format(row.get('name', '')))
+			tx = self.ownerComp.op(row.get('transmitter', ''))
 			rxParent = self._receiverParent()
-			rx = rxParent.op(row.get('local_op', '')) if rxParent is not None else None
+			rx = rxParent.op(row.get('receiver', '')) if rxParent is not None else None
 			rowOk, rowConflict = self._setChannelPair(tx, rx, row, channelName)
 			ok = rowOk and ok
 			conflict = rowConflict or conflict
@@ -345,7 +396,7 @@ class EngineIoClass:
 
 	def DisableTransmitters(self):
 		for row in self._inputRows():
-			tx = self.ownerComp.op('tx_{}'.format(row.get('name', '')))
+			tx = self.ownerComp.op(row.get('transmitter', ''))
 			if tx is not None and len(tx.pars('active')):
 				try:
 					tx.par.active = False

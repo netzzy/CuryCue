@@ -1,4 +1,4 @@
-﻿import os
+import os
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -23,6 +23,7 @@ class CuryCueUIClass (UtilsClass):
         self.CueListItemRightClicked=-1
 
         self.CueUILists=['showcuelist', 'cues_edit_list', 'cues_group_edit_list']
+        self.cueListRefreshBlock=False
         self.switchBlockTimes=0
         self.AutoGotoContentComp=False
         pass
@@ -70,6 +71,29 @@ class CuryCueUIClass (UtilsClass):
             if len(listComp)>0:
                 self.SelectCueListRow(op(listComp[0]), row)
 
+    def RefreshCueListWidgets(self):
+        self.cueListRefreshBlock=True
+        try:
+            for tag in self.CueUILists:
+                listComps=self.ownerComp.findChildren(tags=[tag])
+                for listComp in listComps:
+                    try:
+                        source=listComp.op("getCueListRender")
+                        if source is not None:
+                            source.cook(force=True)
+                    except Exception as e:
+                        print("Cue list source refresh failed on {}: {}".format(listComp.path, e))
+                    try:
+                        if hasattr(listComp.par, "Refresh"):
+                            listComp.par.Refresh.pulse()
+                        elif hasattr(listComp.par, "Update"):
+                            listComp.par.Update.pulse()
+                    except Exception as e:
+                        print("Cue list widget refresh failed on {}: {}".format(listComp.path, e))
+        finally:
+            self.cueListRefreshBlock=False
+        return
+
     def SyncCurrentCueListSelection(self):
         if not self.cueSwitchBlock:
             self.cueSwitchBlock=True
@@ -80,6 +104,9 @@ class CuryCueUIClass (UtilsClass):
                 self.cueSwitchBlock=False
 
     def SetSelectedCue(self, val):
+        if self.cueListRefreshBlock:
+            return
+
         if self.cueSwitchBlock:
             self.switchBlockTimes+=1
             if self.switchBlockTimes > 10:
@@ -87,7 +114,6 @@ class CuryCueUIClass (UtilsClass):
                 self.cueSwitchBlock=False
             return
 
-        print (self.cueSwitchBlock)
         self.cueSwitchBlock=True
         try:
             # me.iop.cuelist.par.Selectedrows=str(val)
@@ -223,5 +249,3 @@ class CuryCueUIClass (UtilsClass):
 
         return ""
         
-
-

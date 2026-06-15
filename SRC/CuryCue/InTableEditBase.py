@@ -84,6 +84,9 @@ class InTableCueListCellEdit (InTableEditBase):
             ('comment', 'comment'),
             ('memo', 'memo'),
             ('linked', 'linked'),
+            ('Chain', 'linked'),
+            ('chain', 'linked'),
+            ('||', 'linked'),
             ('D', 'update_mode'),
             ('update_mode', 'update_mode'),
             ('frame_bind', 'frame_bind')
@@ -95,11 +98,45 @@ class InTableCueListCellEdit (InTableEditBase):
             return 'DirectOnly'
         return 'Stored'
 
+    def _cueUpdateModeFromCurrentCue(self):
+        try:
+            cueId=int(float(self.info['rowData']['id_cue']))
+            cue=self.qclass.LocalCueDataByID.get(cueId)
+            if cue is not None:
+                return self._cueUpdateModeFromCell(getattr(cue, 'update_mode', 'Stored'))
+        except:
+            pass
+        return self._cueUpdateModeFromCell(self.info.get('prevText', ''))
+
+    def _cueLinkedFromCell(self, value):
+        value=str(value).strip().lower()
+        if value in ['', '0', 'false', 'off', 'no', 'none', 'null']:
+            return 0
+        if value in ['1', 'true', 'on', 'yes', 'link', 'linked', 'chain', 'x']:
+            return 1
+        try:
+            return 1 if float(value) != 0 else 0
+        except:
+            return 1
+
+    def _cueLinkedFromCurrentCue(self):
+        try:
+            cueId=int(float(self.info['rowData']['id_cue']))
+            cue=self.qclass.LocalCueDataByID.get(cueId)
+            if cue is not None:
+                return self._cueLinkedFromCell(getattr(cue, 'linked', 0))
+        except:
+            pass
+        return self._cueLinkedFromCell(self.info.get('prevText', ''))
+
     def customFillValuesFromCell(self):
         colName=self.info.get('colName', '')
         if colName in ['D', 'update_mode']:
-            self.fqd['prevValue']=self._cueUpdateModeFromCell(self.info['prevText'])
+            self.fqd['prevValue']=self._cueUpdateModeFromCurrentCue()
             self.fqd['newValue']=self._cueUpdateModeFromCell(self.info['text'])
+        elif colName in ['linked', 'Chain', 'chain', '||']:
+            self.fqd['prevValue']=self._cueLinkedFromCurrentCue()
+            self.fqd['newValue']=self._cueLinkedFromCell(self.info['text'])
         else:
             self.fqd['prevValue']=self.info['prevText']
             self.fqd['newValue']=self.info['text']
@@ -266,4 +303,3 @@ class InTableDataEdit:
             updater=InTableFixListParEdit(self, info)
             updater.UpdateListCell()
         pass
-  

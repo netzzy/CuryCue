@@ -51,16 +51,51 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 	def _hasEngineRoomControls(self):
 		return len(self.ownerComp.pars('Enginecapable')) > 0 and len(self.ownerComp.pars('Rendermode')) > 0
 
+	def _setPresetUiCooking(self, allow):
+		presetUi=self.ownerComp.op('PRESET_UI')
+		if presetUi is None:
+			return
+		try:
+			allow=bool(allow)
+			if presetUi.allowCooking != allow:
+				presetUi.allowCooking=allow
+		except Exception:
+			pass
+		return
+
 	def _cleanupEngineRoomIfNeeded(self):
 		room=self._engineRoom()
 		if room is None:
+			self.ownerComp.store('engine_room_native_sync_key', None)
 			return
 		try:
 			active=room.IsPresetActive(self.ownerComp.path)
 		except Exception:
 			active=False
-		if active or len(self.ownerComp.pars('Enginestate')) > 0:
-			room.UpdatePreset(self.ownerComp.path)
+		hasState=len(self.ownerComp.pars('Enginestate')) > 0
+		if not active and not hasState:
+			return
+		try:
+			engineCapable=bool(self.ownerComp.par.Enginecapable.eval())
+		except Exception:
+			engineCapable=False
+		try:
+			renderMode=self.ownerComp.par.Rendermode.eval()
+		except Exception:
+			renderMode=''
+		try:
+			armed=bool(self.ownerComp.par.Armed.eval())
+		except Exception:
+			armed=False
+		key=(engineCapable, renderMode, armed, active)
+		if self.ownerComp.fetch('engine_room_native_sync_key', None) == key:
+			return
+		room.UpdatePreset(self.ownerComp.path)
+		try:
+			active=room.IsPresetActive(self.ownerComp.path)
+		except Exception:
+			active=False
+		self.ownerComp.store('engine_room_native_sync_key', (engineCapable, renderMode, armed, active))
 		return
 
 	def _updateEngineRoomPreset(self, myContentComp, armed, activefade, armingtype):
@@ -71,6 +106,7 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 			self.ownerComp.color=(0.2,0.2,0.2)
 			if len(self.ownerComp.pars('Enginestate')) > 0:
 				self.ownerComp.par.Enginestate='engine_room_missing'
+			self._setPresetUiCooking(armed)
 			self.LastArmed=armed
 			return
 
@@ -82,6 +118,9 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 			elif not armed and activefade>0:
 				self.ownerComp.par.Armed=1
 				armed=True
+
+		if self.LastArmed != armed:
+			self._setPresetUiCooking(armed)
 
 		if myContentComp is not None:
 			myContentComp.allowCooking=False
@@ -150,7 +189,10 @@ class ContentPresetBase (SceneObjectControlBase, IOP):
 
 				myContentComp.allowCooking=True
 
-			self.LastArmed=self.Armed
+			currentArmed=bool(self.ownerComp.par.Armed.eval()) if len(self.ownerComp.pars('Armed')) > 0 else False
+			if self.LastArmed != currentArmed:
+				self._setPresetUiCooking(currentArmed)
+			self.LastArmed=currentArmed
 
 		return
 	def ResolveContentComp(self):

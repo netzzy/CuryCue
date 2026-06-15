@@ -51,11 +51,22 @@ field's own fade (fixture `fade_default`, then `1.0` fallback), and completes
 through a dedicated callback that does not trigger linked-cue behavior. The UI
 never writes preset parameters directly.
 
+Manual release is allowed only for presets whose `Active` field was last
+touched by a `DirectOnly` cue (ADR 0018). `RunCue()` stamps
+`ACTIVE_FIELDS.loaded_by_direct` on every field the cue touches;
+`ReleaseContentPreset()` denies the release (with a `ui.status` message) when
+the flag is not set. The flag is provenance, not persistent state:
+`UpdateFromDb()` rebuilds active fields, so after a database reload an active
+preset is not releasable by right-click until a direct cue touches it again.
+Presets armed manually (outside cue execution) are likewise not releasable.
+Both are intentional safe defaults for show operation.
+
 ## Required User-Facing Capabilities
 
 - list active content modules that have routed outputs
 - show preset display name and active/armed state
-- embed the preset's own panel UI for visible rows
+- embed the preset's own panel UI for visible rows (`PRESET_UI` when present,
+  otherwise the inner same-name content panel; see ADR 0023)
 - display timeline length, current frame/time, and play state when the preset
   has `AnimationTimeControl`; tolerate presets without timelines, waveform
   TOPs, or custom panels

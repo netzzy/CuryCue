@@ -141,6 +141,9 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
             return False
 
         field = self.ActiveFieldsByPath[fieldPath]
+        if not getattr(field, 'loaded_by_direct', False):
+            ui.status = "Release denied: {} was not loaded by a Direct cue".format(moduleOp.name)
+            return False
         try:
             currentValue = float(field.par_value)
         except:
@@ -176,6 +179,7 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
         ui.status=("Running CUE: {}, name: {}".format(cue.id, cue.name))
         self.q.Forcestop1()
         cueRunParsByPath = self._CueRunParsByPath(cue)
+        cueIsDirect = self._CueIsDirectOnly(cue)
         for i in range(0, len(self.ActiveFields)):
             # Check if there is an active field in the parameters of the called key.
             if self.ActiveFields[i].full_par_path in cueRunParsByPath:
@@ -207,6 +211,7 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
                 self.ActiveFields[i].delay_in = myCue.delay_in
                 self.ActiveFields[i].is_cue_exist = 0 if myCue.is_derived else 1
                 self.ActiveFields[i].id_par = myCue.id
+                self.ActiveFields[i].loaded_by_direct = cueIsDirect
             else:
                 # If not, do not run it, but mark that there is no such key.
                 self.ActiveFields[i].is_cue_exist = 0
@@ -553,6 +558,15 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
         me.iop.activeparsrender.cook(force=True)
         me.iop.activeparsrenderlive.cook(force=True)
         me.iop.storedat.cook(force=True)
+        try:
+            uiComp=op(self.ownerComp.par.Ui)
+            refresh=getattr(uiComp, "RefreshCueListWidgets", None) if uiComp is not None else None
+            if refresh is None and uiComp is not None and hasattr(uiComp.ext, "CuryCueUIClass"):
+                refresh=getattr(uiComp.ext.CuryCueUIClass, "RefreshCueListWidgets", None)
+            if refresh is not None:
+                refresh()
+        except Exception as e:
+            print("Cue list widget refresh failed: {}".format(e))
         
     def FullReloadCuryCue(self):
         exec_string1='op("{}").allowCooking=False'.format(self.ownerComp.path)
@@ -727,4 +741,3 @@ class CuryCueClass (CuryCueStructsDef, MysqlBase, CuryCueConnector, UtilsClass, 
     def Framebind(self):
         __Framebind=self.ownerComp.par.Framebind
         return __Framebind
-        

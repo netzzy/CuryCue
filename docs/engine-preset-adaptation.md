@@ -19,18 +19,19 @@ Use this short path before reading the longer runbook.
    `SaveEngineTox`.
 3. Run `EngineRoomBuilder.SetupPreset()`; do not create the EngineRoom service
    parameters by hand.
-4. Read `PresetsRoutingTable`, then check the `ENGINE_IO` output rows: lane
-   names must match routing-table outputs; `local_op` must point at the real
-   local output op inside the source (setup resolves it structurally from the
-   source's TOP output connector).
+4. Read `PresetsRoutingTable`, then check the `ENGINE_OUT` output rows:
+   `route` names must match routing-table outputs; `source_node` must point at
+   the real local output op inside the source (setup resolves it structurally
+   from the source's TOP output connector).
 5. Check native mode first. Ask the operator for the visual check; do not
    replace this with screenshots unless explicitly requested.
 6. Classify playback before export. Timeline-driven presets need both
-   `timeline chop in 0 rx_timeline src_Timeline` and
-   `status chop out 0 out_Status`.
-7. Before `SaveEngineTox`, verify every required `ENGINE_IO.local_op` exists
-   inside the same-name inner source. If a status row exists, `out_Status`
-   must exist, be connected, and emit the standard status channels.
+   `timeline tx_timeline rx_timeline chop 0` in `ENGINE_IN` and
+   `status out_Status chop 0` in `ENGINE_OUT`.
+7. Before `SaveEngineTox`, verify every required `ENGINE_IN.receiver` and
+   `ENGINE_OUT.source_node` exists inside the same-name inner source. If a
+   status row exists, `out_Status` must exist, be connected, and emit the
+   standard status channels.
 8. Trace parameter errors before editing. A local CHOP read is valid when its
    chain starts from a declared receiver or local generator.
 9. Save the tox only after the inner source is self-contained (the boundary
@@ -44,9 +45,7 @@ Stop conditions:
 - no current `.toe` checkpoint
 - multiple TD instances and target is not explicit
 - native mode is not visually confirmed
-- required `ENGINE_IO` local ops are missing
-- migrated `ENGINE_PARAMS` values are zero only because their source was not
-  traced
+- required `ENGINE_IN.receiver` or `ENGINE_OUT.source_node` ops are missing
 - full validation/export is about to touch a very heavy preset without an
   explicit safe plan
 
@@ -54,20 +53,16 @@ Stop conditions:
 
 The inner content container must not look outside the preset by itself.
 
-Outside data enters only through:
+Outside data enters only through declared `ENGINE_IN` lanes:
 
-- custom parameters on the inner container or tox root
-- named input OPs on the inner container or tox root
-
-Use parameters for scalar/config data: resolution, file paths, speed, modes,
-seeds, colors, numeric controls.
-
-Use input OPs for live streams: TOP streams, masks, audio CHOPs, shared CHOP
-data.
+- DAT receivers for file paths, strings, tables, and structured config
+- CHOP receivers for numeric controls, toggles, speed, timeline, audio, and
+  other channel data
+- TOP receivers for imagery, masks, and texture streams
 
 The inner content container is closed over project state. Render logic may
-read local children, true custom parameters on the inner root, and declared
-receiver nodes. The single boundary criterion is structural: a reference may
+read local children and declared receiver nodes. The single boundary criterion
+is structural: a reference may
 point anywhere inside the source subtree and must never escape above it. The
 `SaveEngineTox` validator enforces exactly this (see the contract's
 "Validation Rule"); node names are never the issue — the reference direction
@@ -77,19 +72,8 @@ Do not convert a live stream into custom parameters. If a value comes from the
 standard params CHOP, it stays in the local CHOP chain that starts at the
 declared params receiver.
 
-When scalar parameters are moved down from the outer preset, create a local
-baseCOMP named `ENGINE_PARAMS` inside the inner source and put those custom
-parameters there. Render operators read that local base, not the outer preset
-and not root-level mirror parameters.
-
-`ENGINE_PARAMS` is for migrated scalar/config values only. It is not a
-transport for live MIDI/params/audio streams.
-
-Some authoring settings may remain on the outer preset for convenience, but
-the exported tox must own a frozen copy on the inner same-name source. Declare
-those copies in `ENGINE_SETTINGS`, then sync them before export. The inner
-value must be a plain constant, not an expression pointing back to the outer
-preset.
+Do not freeze outer parameters into the tox through helper tables. Model every
+boundary value as a DAT, CHOP, or TOP lane.
 
 ## Native Shape
 
@@ -129,48 +113,41 @@ testing before native has been checked.
    `Saveenginetox`, `Enginestate`, `Engineslot`, `Enginesavestatus`,
    `Engineiowarnings` (plus the read-only `EngineWindow` mirrors). There is no
    `Mainoutput` and no `Playbackprofile` parameter; setup removes leftovers.
-3. Check `ENGINE_IO`. A fresh table gets one TOP output row whose lane name is
-   the first routing-table output and whose `local_op` is resolved from the
-   source's TOP output connector. Declare additional lanes only when the
-   preset actually consumes/produces those streams.
+3. Check `ENGINE_IN`/`ENGINE_OUT`. A fresh setup gets an empty `ENGINE_IN` and
+   one TOP output row in `ENGINE_OUT`, whose `route` is the first routing-table
+   output and whose `source_node` is resolved from the source's TOP output
+   connector. Declare additional lanes only when the preset actually
+   consumes/produces those streams.
 4. Read `/project1/Content/PresetsRoutingTable` and find the relevant outer
    output names.
 5. For each relevant TOP output, confirm the outer selector exists as
    `<OUT_NAME>_SELECT`.
 6. Find the inner local TOP that should feed each selector in native mode.
 7. List every external dependency inside the inner source.
-8. Move live streams to declared receivers (e.g. the standard params CHOP goes
-   to `rx_control`).
-9. Move scalar/config dependencies to inner `ENGINE_PARAMS`.
-10. Initialize required scalar/config values from the canonical source, then
-    validate the live value. For projector resolution, use
-    `/project1/Content.par.Resolutionw/h`; do not accept `0/0` as a migrated
-    `ENGINE_PARAMS` value.
-11. Set the inner source parent shortcut to `enginepreset` when render logic
-    reads `ENGINE_PARAMS`.
-12. Replace render references to project state with local reads:
-    `parent.enginepreset.op('ENGINE_PARAMS').par.<Name>`, declared receiver
-    nodes, or local children.
-13. Classify playback as realtime-generative or timeline-driven before export.
+8. Move every external dependency to a declared receiver: DAT for file/string
+   arguments, CHOP for numeric/control/timeline data, TOP for texture streams.
+9. Replace render references to project state with local reads from declared
+   receiver nodes or local children.
+10. Classify playback as realtime-generative or timeline-driven before export.
     This is mandatory. Check the same-name inner source for
     `AnimationTimeControl`, `TIMELINE`, `animationCOMP`, movie players, or any
     local playhead/frame logic. If any of these are present, stop treating the
     preset as a simple realtime preset until the timeline contract is either
     implemented or explicitly ruled out. If the preset is timeline-driven, add
-    this `ENGINE_IO` row:
+    this `ENGINE_IN` row:
 
     ```text
-    timeline  chop  in  0  rx_timeline  src_Timeline
+    timeline  tx_timeline  rx_timeline  chop  0
     ```
 
-14. Add or confirm feedback reset if feedback TOPs exist.
-15. Check native mode before saving tox. Use the normal preset UI path and ask
+11. Add or confirm feedback reset if feedback TOPs exist.
+12. Check native mode before saving tox. Use the normal preset UI path and ask
     the user for a visual check.
-16. Export the inner source with `SaveEngineTox`.
-17. Test engine-room mode only through the normal user activation path. Do not
+13. Export the inner source with `SaveEngineTox`.
+14. Test engine-room mode only through the normal user activation path. Do not
     test by directly assigning `Armed=True`; use the UI/cue path or the same
     pulse that the UI uses.
-18. After the user confirms the image, verify facts: scoped preset errors,
+15. After the user confirms the image, verify facts: scoped preset errors,
     `Enginestate`, `Engineslot`, and the routed slot/output state.
 
 Before export, remove every render dependency from the inner source to the
@@ -189,42 +166,36 @@ inside `<Preset>/<Preset>/<Module>` usually needs `../rx_control`, not
 `rx_control`. Validate by temporarily enabling the native route and confirming
 each CHOP has the expected channel count.
 
-Do not save a tox while required `ENGINE_PARAMS` values are zero because their
-old source could not be found. Resolve the source first.
-
-Do not save a tox while required `ENGINE_SETTINGS` rows are unsynced. The
-saved inner source must contain the actual value as a constant. For player
-presets, the first required row is usually:
-
-```text
-file  File  File  file  1
-```
+Do not save a tox while a required boundary value still lives only on the
+outer preset. Add the correct DAT/CHOP/TOP receiver first and validate the
+live value through that receiver.
 
 After restoring an older tox or inner-source version, validate the contract
-again before saving. Restores can leave `ENGINE_IO` rows from a newer contract
-while the matching inner nodes are missing (commonly a `status` row with no
-inner `out_Status`). Fix the inner source, or remove the row only if the
-preset is genuinely not timeline/status driven.
+again before saving. Restores can leave `ENGINE_IN`/`ENGINE_OUT` rows from a
+newer contract while the matching inner nodes are missing (commonly a `status`
+row with no inner `out_Status`). Fix the inner source, or remove the row only
+if the preset is genuinely not timeline/status driven.
 
-Do not keep default required `ENGINE_IO` input rows if the preset does not
-actually consume those live streams. A movie player that only needs a frozen
-file path and a local TOP output may declare only its real output row during a
-staged first pass.
+Do not keep default required `ENGINE_IN` rows if the preset does not
+actually consume those live streams. A file-backed preset should declare a DAT
+input for the file path only when the file path is still an external boundary
+value; otherwise it may declare only its real output row during a staged first
+pass.
 
 Do not treat `td_get_errors` on a parked source COMP as final evidence. If the
 source is parked because engine mode is active, make it cookable for
 validation, then park it again if the outer preset is not armed or active.
 
 Do not hardcode Shared Memory or Spout names while adapting a preset. The
-authoring contract names roles in `ENGINE_IO`; `EngineIoClass` assigns
+authoring contract names roles in `ENGINE_IN`; `EngineIoClass` assigns
 matching runtime names to the outer transmitter and inner receiver. If TD
 reports a stale "name already exists" error, use the shared pair-reset path
 rather than renaming one OP by hand.
 
 Do not leave generated `tx_*` transmitters active on inactive presets. They
 are service IO, not always-on render nodes. Remember that `tx_*` input wires
-are user-owned after creation: `source_op` only seeds the first connection,
-and route changes must not rewire a user-authored stream.
+are user-owned after creation; route changes must not rewire a user-authored
+stream.
 
 Do not save shared-memory receivers active in the exported tox.
 `SaveEngineTox` parks declared input receivers before saving and restores the
@@ -242,16 +213,16 @@ given outer output lane, and lane names match the routing table.
 
 `EngineRoomBuilder.SetupPreset()` is the first step of every migration. It
 owns the canonical service parameters, `EngineIoClass`, the IO sources,
-`ENGINE_IO`, and the output selector. Do not create those by hand.
+`ENGINE_IN`, `ENGINE_OUT`, and the output selector. Do not create those by hand.
 
-If `ENGINE_IO` already exists but is empty or has wrong headers, setup repairs
-it to a single structurally-resolved TOP output row. An empty `ENGINE_IO` is
-not a valid starting point for `SaveEngineTox`.
+If an old `ENGINE_IO` exists, setup migrates it to `ENGINE_IN`/`ENGINE_OUT` and
+removes the legacy table. An empty `ENGINE_OUT` is not a valid starting point
+for `SaveEngineTox`.
 
-`local_op` names are the preset author's business. If a preset's local output
-has another name, declare it in `ENGINE_IO` instead of renaming nodes to
-satisfy tooling — the validator never checks names, only reference direction
-and table integrity.
+Local output node names are the preset author's business. If a preset's local
+output has another name, declare it as `ENGINE_OUT.source_node` instead of
+renaming nodes to satisfy tooling — the validator never checks names, only
+reference direction and table integrity.
 
 Existing native output routes should be preserved where possible. Engine
 output returns to the outer preset before the normal fade/output path, so the
@@ -275,8 +246,8 @@ use an explicit local scope such as `parent().op('null4')`.
 
 Treat `parent(2)` as suspicious, not automatically wrong. Trace the target. If
 it still resolves inside the exported source, prefer a clearer relative local
-path. If it escapes the source, move the value through `ENGINE_PARAMS` or a
-declared receiver. The validator computes this structurally: `parent(N)` is an
+path. If it escapes the source, move the value through a declared DAT, CHOP,
+or TOP receiver. The validator computes this structurally: `parent(N)` is an
 error only when it actually steps above the source root for that operator's
 depth.
 
@@ -288,12 +259,12 @@ master. The export validator skips descendants of system clones and accepts
 user-owned preset nodes.
 
 Panel values used as render data are not available as UI panels inside
-TouchEngine. If the value matters for the render, turn it into a scalar
-setting inside `ENGINE_PARAMS` or a declared live stream.
+TouchEngine. If the value matters for the render, turn it into a declared DAT,
+CHOP, or TOP input.
 
 Any absolute media or asset path inside the source is part of the engine
-contract. It must become a parameter or a project-relative path before the tox
-is portable.
+contract. It must become a DAT input value or a project-relative local path
+before the tox is portable.
 
 Engine loaded state is not proof that the preset can render. Validate the
 levels separately:
@@ -351,41 +322,40 @@ ready frame seconds duration start end rate play speed loop error
 Do not force every preset into the timeline-driven class. That creates extra
 outer machinery and keeps too much state alive in the main process.
 
-## Timeline Player Runbook
+## Timeline-Driven Preset Runbook
 
-Use this order for movie-player presets:
+Use this order for presets that need explicit timeline control:
 
-1. Run `SetupTimelinePlayerPreset()` for one player, or
-   `SetupTimelinePlayerPresets(content, prefix=...)` for a batch. These are
-   authoring helpers only; they must not be called every frame, and rerunning
-   them on a hand-arranged preset will rewrite the player `ENGINE_IO` rows —
-   do not rerun without a reason.
-2. Add `ENGINE_SETTINGS` rows for frozen scalar/config settings. For players:
-   `file File File file 1`. Do not freeze playback speed through
-   `ENGINE_SETTINGS` when it is controlled live by the shared params stream.
-3. Create matching custom parameters on the inner same-name source and copy
-   current outer values into them as constants.
-4. Make render logic read the inner constants, not the outer preset.
-5. Confirm `timeline chop in 0 rx_timeline src_Timeline` in `ENGINE_IO` and
-   that `rx_timeline` feeds the local timeline command path. Timeline
+1. Run `SetupPreset()` once, either from the EngineRoom `Setup` page or through
+   the canonical builder call. This creates only the service page, base output
+   lane, gate, `ENGINE_IN`, and `ENGINE_OUT`; it does not infer content type.
+2. Use the preset's `EngineRoom` page capability buttons:
+   `Addtimelineio` for `timeline/status`, `Addchopinput` for a live CHOP
+   stream, `Addtopinput` for a TOP stream, `Adddatinput` for a DAT argument
+   stream, and `Addoutputlane` for extra routing-table TOP outputs. These
+   actions upsert rows and preserve existing `ENGINE_IN`/`ENGINE_OUT`.
+3. Add DAT/CHOP/TOP input rows for any remaining external values. File paths
+   and string arguments use DAT inputs; speed/control values use CHOP inputs;
+   image or mask streams use TOP inputs.
+4. Make render logic read local receiver nodes, not the outer preset.
+5. Confirm `timeline tx_timeline rx_timeline chop 0` in `ENGINE_IN` and that
+   `rx_timeline` feeds the local timeline command path. Timeline
    channels: `frame`, `seconds`, `duration`, `start`, `end`, `rate`, `play`,
    `speed`, `loop`, `seek_request`, `seek_frame`, `reset_request`, `armed`,
    `activefade`.
-6. Add `control chop in 1 rx_control src_Params` when the player needs live
-   shared params such as `PlayerSpeed`. Make the inner `Speed` parameter read
-   from `rx_control['PlayerSpeed']` when that channel is the speed authority;
-   keep the parameter (local expressions may read `parent().par.Speed`) but
-   make it read-only.
-7. Confirm `status chop out 0 out_Status` and that the local status script
-   CHOP feeds an `outCHOP` named `out_Status` emitting the standard channels.
+6. Add an `ENGINE_IN` row such as `control tx_control rx_control chop 1` when
+   the preset needs live shared params. Make any local derived parameter read
+   from `rx_control` when that channel is the authority; keep local expressions reading local
+   parameters or local CHOPs, not the outer preset.
+7. Confirm `status out_Status chop 0` in `ENGINE_OUT` and that the local status
+   script CHOP feeds an `outCHOP` named `out_Status` emitting the standard channels.
    Do not expose status through editable outer custom parameters.
-8. Ask the user to confirm native video output visually.
-9. Save the engine tox and confirm the exported tox contains the frozen file
-   path, `rx_timeline`, optional `rx_control`, `out_Status`, and the declared
-   output op.
-10. Set `Rendermode=engine_room` only after the player has passed native
-    validation and tox save, then ask the user to activate engine mode
-    normally and confirm video/timeline behavior visually.
+8. Ask the user to confirm native output visually.
+9. Save the engine tox and confirm the exported tox contains the declared
+   receivers, status output, and declared TOP outputs.
+10. Set `Rendermode=engine_room` only after the preset has passed native
+    validation and tox save, then ask the user to activate engine mode normally
+    and confirm behavior visually.
 
 The outer `src_Timeline` and inner `rx_timeline` are a shared-memory pair.
 `EngineIoClass` owns the runtime names. If a loaded tox logs a warning about a
