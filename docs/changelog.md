@@ -1,5 +1,17 @@
 # Changelog
 
+## [2026-06-18] EngineRoom setup creates preset init stub
+
+- `Setup selected preset` now creates a missing inner-source `PRESET_INIT`
+  textDAT with no-op `onActivate(context)` / `onRelease(context)` hooks, while
+  leaving existing preset init code untouched.
+- Affected files: `SRC/CuryCue/EngineRoomBuilder.py`,
+  `docs/engine-room-preset-contract.md`,
+  `ADR/0022-shared-engine-room-for-content-presets.md`, live
+  `/project1/Content/EngineRoomBuilder`.
+- Migrations: no DB migration. Existing presets with `PRESET_INIT` are not
+  rewritten.
+
 ## [2026-06-12] EngineRoom managed IO keeps author layout
 
 - EngineRoom managed `tx_*` / `rx_*` nodes now receive canonical network

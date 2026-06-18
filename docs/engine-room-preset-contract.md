@@ -395,10 +395,12 @@ Initialization is content, not scaffolding: an init sequence authored in the
 preset must run **identically** in native and engine, so you can debug it in
 native and trust it in engine. That is the whole point of supporting both modes.
 
-The preset declares one optional `PRESET_INIT` textDAT at the root of the
-same-name inner source (it exports with the tox). The name is mode-neutral on
-purpose — it is the preset's init, shared by native and engine, not an
-engine-only thing. It implements a single, mode-agnostic pair of hooks:
+The preset declares one `PRESET_INIT` textDAT at the root of the same-name
+inner source (it exports with the tox). `Setup selected preset` creates a
+no-op `PRESET_INIT` when it is missing, and leaves existing author code
+untouched. The name is mode-neutral on purpose — it is the preset's init,
+shared by native and engine, not an engine-only thing. It implements a single,
+mode-agnostic pair of hooks:
 
 ```text
 onActivate(context)   # fires on every activation (arm), native AND engine

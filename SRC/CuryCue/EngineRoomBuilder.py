@@ -8,6 +8,14 @@ PRESET_UI_NAME = 'PRESET_UI'
 PRESET_UI_COLOR = (0.1, 0.6, 0.9)
 PRESET_UI_DEFAULT_W = 960
 PRESET_UI_DEFAULT_H = 300
+PRESET_INIT_TEMPLATE = '''# Preset init: same in native and engine. Local refs only.
+
+def onActivate(context):
+	pass
+
+def onRelease(context):
+	pass
+'''
 
 ENGINE_IN_HEADERS = ['name', 'transmitter', 'receiver', 'kind', 'required']
 ENGINE_OUT_HEADERS = ['route', 'source_node', 'kind', 'required']
@@ -27,6 +35,7 @@ ENGINE_ROOM_LAYOUT = {
 	'src_Timeline': (-850, -50),
 	'EngineTimelineClass': (-850, -175),
 	'src_Timeline_callbacks': (-700, -175),
+	'PRESET_INIT': (-650, 20),
 }
 ENGINE_ROOM_ANNOTATION = {
 	'name': 'annotate3',
@@ -2255,6 +2264,29 @@ def CreatePresetUi(outer):
 	return presetUi
 
 
+def _ensure_preset_init_dat(outer):
+	source = _op(outer, outer.name)
+	if source is None:
+		return None
+	initDat = _op(source, 'PRESET_INIT')
+	if initDat is not None:
+		if initDat.OPType != 'textDAT':
+			raise Exception('{} exists but is not a textDAT'.format(initDat.path))
+		return initDat
+	initDat = source.create(textDAT, 'PRESET_INIT')
+	_set_node_layout(initDat, 'PRESET_INIT')
+	try:
+		initDat.viewer = True
+	except Exception:
+		pass
+	try:
+		initDat.par.language = 'python'
+	except Exception:
+		pass
+	initDat.text = PRESET_INIT_TEMPLATE
+	return initDat
+
+
 def SetupPreset(outer, tox_path=None):
 	if isinstance(outer, str):
 		outer = op(outer)
@@ -2271,6 +2303,7 @@ def SetupPreset(outer, tox_path=None):
 	_ensure_engine_io_class_dat(outer)
 	_ensure_engine_room_annotation(outer)
 	_sync_engine_window_pars(outer)
+	_ensure_preset_init_dat(outer)
 	_ensure_gate(outer)
 	_set_preset_viewer(outer)
 	_ensure_preset_capability_pars(outer)
