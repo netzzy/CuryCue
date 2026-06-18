@@ -72,6 +72,9 @@ only. New engine-room adaptation must not introduce that shape.
 - Host commands stay lifecycle-neutral (`Loadrequest`, `Clearrequest`,
   `Resetrequest`). Preset internals such as feedback resets live inside the
   preset's own `PRESET_INIT` or local scripts, not in EngineRoom core API names.
+- `Setup selected preset` guarantees a missing inner-source `PRESET_INIT` with
+  empty `onActivate(context)` / `onRelease(context)` hooks, but does not
+  overwrite existing author init code.
 - First-arm loading can race the cue fade. A later cue-engine integration must
   add a pending/ready/fade step, but this ADR establishes the readiness status
   needed for that work.
